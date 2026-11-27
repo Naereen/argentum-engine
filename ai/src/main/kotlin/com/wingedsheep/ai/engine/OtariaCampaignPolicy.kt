@@ -33,26 +33,43 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
                 check(action.ordinal in decision.options.indices) { "Missing Otaria turn action: $action" }
                 OptionChosenResponse(decision.id, action.ordinal)
             }
+            is OtariaEncounterInitiativeContinuation -> {
+                if (choice.actorId !in requireNotNull(state.otaria).encounters ||
+                    decision !is ChooseOptionDecision
+                ) return null
+                // An encounter already started is the current objective.  Do not flee and leave
+                // it unresolved just because another Explore target is available.
+                OptionChosenResponse(decision.id, 0)
+            }
             is OtariaMovementChoiceContinuation -> {
                 if (choice.playerId != seat || decision !is ChooseOptionDecision) return null
                 check(choice.destinations.size == decision.options.size && choice.destinations.isNotEmpty())
                 val fleeing = strongerThreats(state, seat, player.position).isNotEmpty()
-                val target = mirariDestination(state, seat, player)
-                val distances = target?.let { distancesToStars.getValue(it) }
+                val endgameTarget = if (state.turnNumber >= ENDGAME_TURN) {
+                    endgameOpponent(state, seat, player.position)?.second
+                } else null
+                val target = endgameTarget ?: mirariDestination(state, seat, player)
+                val distances = if (endgameTarget == null) {
+                    target?.let { distancesToStars[it] }
+                } else null
                 val index = when {
                     fleeing -> choice.destinations.indices.maxWith(
                         compareBy<Int> { escapeValue(state, seat, choice.destinations[it], player.position) }
-                            .thenByDescending { distances?.getValue(choice.destinations[it]) ?: 0 },
+                            .thenByDescending { distances?.get(choice.destinations[it]) ?: 0 },
                     )
                     distances != null -> {
                         choice.destinations.indices.minWith(
-                            compareBy<Int> { distances.getValue(choice.destinations[it]) }
+                            compareBy<Int> { distances[choice.destinations[it]] ?: Int.MAX_VALUE }
                                 .thenBy {
                                     if (fleeing) -escapeValue(state, seat, choice.destinations[it], player.position)
                                     else danger(state, seat, choice.destinations[it])
                                 },
                         )
                     }
+                    endgameTarget != null -> choice.destinations.indices.minWith(
+                        compareBy<Int> { OtariaBoard.distance(choice.destinations[it], endgameTarget) }
+                            .thenBy { danger(state, seat, choice.destinations[it]) },
+                    )
                     fleeing -> choice.destinations.indices.maxBy {
                         escapeValue(state, seat, choice.destinations[it], player.position)
                     }
@@ -98,6 +115,19 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
     }
 
     private fun turnAction(state: GameState, seat: EntityId, player: OtariaPlayerState): OtariaTurnAction {
+        val activeEncounter = requireNotNull(state.otaria).encounters.values.any {
+            it.explorerId == seat && seat in it.participants
+        }
+        if (activeEncounter) return OtariaTurnAction.COMBAT
+
+        if (state.turnNumber >= ENDGAME_TURN) {
+            val opponent = endgameOpponent(state, seat, player.position)
+            if (opponent != null) {
+                return if (OtariaBoard.distance(player.position, opponent.second) <= 1)
+                    OtariaTurnAction.COMBAT else OtariaTurnAction.MOVE
+            }
+        }
+
         if (state.getZone(seat, Zone.LIBRARY).size <= DECK_OUT_LIMIT && player.reserve.isNotEmpty()) {
             return OtariaTurnAction.PREPARE
         }
@@ -201,6 +231,18 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
             ?.let { it.first to it.second }
     }
 
+    private fun endgameOpponent(
+        state: GameState,
+        seat: EntityId,
+        position: OtariaPosition,
+    ): Pair<EntityId, OtariaPosition>? = requireNotNull(state.otaria).players.entries
+        .asSequence()
+        .filter { (other, _) -> other != seat && other in state.activePlayers }
+        .map { (other, player) -> other to player.position }
+        .minWithOrNull(compareBy<Pair<EntityId, OtariaPosition>> {
+            OtariaBoard.distance(position, it.second)
+        }.thenBy { it.first.value })
+
     private fun escapeValue(
         state: GameState,
         seat: EntityId,
@@ -239,7 +281,12 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
     private fun mirariDestination(state: GameState, seat: EntityId, player: OtariaPlayerState): OtariaPosition? {
         if (!hasMirari(state, seat, player) || player.locationCards.isEmpty()) return null
         return player.locationCards.distinct().minWith(
-            compareBy<OtariaLocation> { distancesToStars.getValue(it.position).getValue(player.position) }
+            compareBy<OtariaLocation> {
+                distancesToStars[it.position]?.get(player.position)
+                    ?: if (player.position in OtariaBoard.tiles) {
+                        OtariaBoard.distance(it.position, player.position).toInt()
+                    } else Int.MAX_VALUE
+            }
                 .thenBy { danger(state, seat, it.position) },
         ).position
     }
@@ -262,7 +309,7 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
 
     private fun locationValue(state: GameState, player: OtariaPlayerState, position: OtariaPosition): Double {
         val mode = requireNotNull(state.otaria)
-        val location = OtariaBoard.tiles.getValue(position).location ?: return 0.0
+        val location = OtariaBoard.tiles[position]?.location ?: return 0.0
         if (!player.hasExploredLocationAwayFromStart && location == player.startingLocation) return 0.0
         if (mode.starPile.cards.isEmpty() && mode.starPile.discard.isEmpty()) return 0.0
         val remaining = location.explorationLimit(mode.players.size) - mode.explorationsUsed.getValue(location)
@@ -280,7 +327,10 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
         val range = movementRange(state, seat)
         val goal = if (!readyForStar(state, seat)) 0.0 else OtariaLocation.entries.maxOf { location ->
             val value = locationValue(state, player, location.position)
-            val distance = distancesToStars.getValue(location.position).getValue(position)
+            val distance = distancesToStars[location.position]?.get(position)
+                ?: if (position in OtariaBoard.tiles) {
+                    OtariaBoard.distance(location.position, position).toInt()
+                } else Int.MAX_VALUE
             if (value == 0.0) 0.0 else value / (1 + (distance + range - 1) / range)
         }
         val combatGoal = if (state.getZone(seat, Zone.LIBRARY).size > DECK_OUT_LIMIT &&
@@ -295,7 +345,7 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
     }
 
     private fun terrainValue(state: GameState, seat: EntityId, position: OtariaPosition): Double {
-        val tile = OtariaBoard.tiles.getValue(position)
+        val tile = OtariaBoard.tiles[position] ?: return 0.0
         val pile = requireNotNull(state.otaria).colorPiles.getValue(tile.color)
         if (pile.cards.isEmpty() && pile.discard.isEmpty()) return 0.0
         val cards = state.getZone(seat, Zone.LIBRARY) + state.getZone(seat, Zone.HAND)
@@ -366,6 +416,7 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
         const val THREAT_STRENGTH_RATIO = 1.25
         const val COMBAT_STRENGTH_RATIO = 1.5
         const val COMBAT_GOAL_VALUE = 10.0
+        const val ENDGAME_TURN = 12
         const val MAX_ESCAPE_DISTANCE = 5L
         const val ESCAPE_STRENGTH_SCALE = 20.0
 

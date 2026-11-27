@@ -142,6 +142,53 @@ class OtariaCampaignPolicyTest : FunSpec({
         }
     }
 
+    test("an active encounter is never abandoned in favor of exploring again") {
+        val state = game()
+        val mode = requireNotNull(state.otaria)
+        val encounter = OtariaEncounter(
+            explorerId = bot,
+            managerId = bot,
+            position = mode.players.getValue(bot).position,
+            source = OtariaExplorationSource.Star(OtariaLocation.KROSIAN_FOREST),
+            primaryId = EntityId("encounter-creature"),
+        )
+        val active = state.copy(otaria = mode.copy(
+            encounters = mode.encounters + (EntityId("encounter-creature") to encounter),
+        ))
+        action(active) shouldBe OtariaTurnAction.COMBAT
+
+        val asked = active.suspendForDecision(
+            question = { ChooseOptionDecision(it, bot, "Fight or flee?", DecisionContext(),
+                options = listOf("Fight", "Flee")) },
+            answer = OtariaEncounterInitiativeContinuation(EntityId("encounter-creature")),
+        ).state
+        val response = policy.respond(asked, requireNotNull(asked.pendingDecision)) as OptionChosenResponse
+        response.optionIndex shouldBe 0
+    }
+
+    test("endgame forces combat at the nearest opponent and movement toward one from afar") {
+        val base = player(game()) { it.copy(position = OtariaLocation.KROSIAN_FOREST.position) }
+        val mode = requireNotNull(base.otaria)
+        val adjacent = mode.players.getValue(seats[1]).copy(position = OtariaLocation.KROSIAN_FOREST.position)
+        val adjacentState = base.copy(
+            turnNumber = 12,
+            otaria = mode.copy(players = mode.players + (seats[1] to adjacent)),
+        )
+        action(adjacentState) shouldBe OtariaTurnAction.COMBAT
+
+        val far = mode.players.getValue(seats[1]).copy(position = OtariaLocation.BALSHAN_BAY.position)
+        val farState = base.copy(
+            turnNumber = 12,
+            otaria = mode.copy(players = mode.players +
+                (seats[1] to far) +
+                (seats[2] to far)),
+        )
+        action(farState) shouldBe OtariaTurnAction.MOVE
+        val next = destination(farState)
+        (OtariaBoard.distance(next, far.position) <
+            OtariaBoard.distance(mode.players.getValue(bot).position, far.position)) shouldBe true
+    }
+
     test("five cards is not an emergency and an empty reserve never forces preparation") {
         val carrying = player(reserve(game(5), mirariId to mirari)) {
             it.copy(locationCards = listOf(OtariaLocation.BALSHAN_BAY))

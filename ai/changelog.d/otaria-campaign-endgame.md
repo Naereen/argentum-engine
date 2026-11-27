@@ -1,0 +1,1 @@
+- #pending Otaria AI explorers finish active encounters before exploring again and pursue nearby opponents after turn 12.

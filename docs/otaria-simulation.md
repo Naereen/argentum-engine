@@ -20,6 +20,9 @@ player and resource/position snapshots, chosen Otaria
 actions, match results, and the number/percentage of matches written. Use `--quiet` (or JSON
 `"verbose": false`) to suppress per-turn progress; failure logging, final batch statistics and output
 paths remain available.
+AI action pacing is fixed to `0 ms` in this CLI. Spectator full-AI mode may configure 0–5000 ms,
+but that setting is intentionally not part of the headless batch configuration and cannot delay
+`just otaria-simulate`.
 The existing full-bot playtest's published Jumpstart packs, authentic Otaria
 supplies, starting rules and campaign AI are reused; this runner does not substitute an outcome model
 for playing the game. It uses the live AI profile by default.
