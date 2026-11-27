@@ -27,6 +27,7 @@ import momirVigUrl from '@/assets/momir-vig.svg'
 import { DeckPicker, type DeckPickerTab } from '../ui/DeckPicker'
 import { DeckPickerModal } from '../ui/DeckPickerModal'
 import { FullscreenButton } from '../ui/FullscreenButton'
+import { LanguageSwitcher } from '../ui/LanguageSwitcher'
 import { ChatButton } from '@/components/messages/ChatButton'
 import { ArgentumMark } from '@/components/ui/ArgentumMark'
 import { JoinQrModal } from '../ui/JoinQrModal'
@@ -221,7 +222,11 @@ export function LobbyScreen() {
           <ArgentumMark size={34} />
           Argentum
         </span>
-        <div className={lobby.topBarEnd}><ChatButton /><FullscreenButton compact /></div>
+        <div className={lobby.topBarEnd}>
+          <ChatButton />
+          <LanguageSwitcher compact />
+          <FullscreenButton compact />
+        </div>
       </header>
       <div className={lobby.page}>
       <div className={lobby.layout} data-two-col={showSettings}>

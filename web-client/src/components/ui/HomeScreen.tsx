@@ -31,6 +31,7 @@ import { LearnCallout } from '@/components/learn/LearnCallout'
 import { WhatsNew } from '@/components/whatsNew/WhatsNew'
 import { ArgentumMark } from './ArgentumMark'
 import { FullscreenButton } from './FullscreenButton'
+import { LanguageSwitcher } from './LanguageSwitcher'
 import { useTranslation } from 'react-i18next'
 import { PlayHub } from './PlayHub'
 import { SetupRail } from './SetupRail'
@@ -367,6 +368,7 @@ export function HomeScreen({
             <WhatsNew compact />
             <PreferencesButton />
             <ChatButton />
+            <LanguageSwitcher compact />
             <FullscreenButton compact />
             <AuthWidget />
           </div>
@@ -497,6 +499,7 @@ export function HomeScreen({
           <WhatsNew compact />
           <PreferencesButton />
           <ChatButton />
+          <LanguageSwitcher compact />
           <FullscreenButton compact />
           <AuthWidget />
         </div>

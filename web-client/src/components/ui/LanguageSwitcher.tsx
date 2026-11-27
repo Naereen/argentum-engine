@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { ChangeEvent } from 'react'
 import styles from './LanguageSwitcher.module.css'
 
-export function LanguageSwitcher({ floating = true }: { floating?: boolean }) {
+export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
   const { i18n, t } = useTranslation()
   const language = i18n.resolvedLanguage?.startsWith('fr') ? 'fr' : 'en'
 
@@ -11,7 +11,7 @@ export function LanguageSwitcher({ floating = true }: { floating?: boolean }) {
   }
 
   return (
-    <label className={`${styles.switcher} ${floating ? styles.fixed : ''}`}>
+    <label className={`${styles.switcher} ${compact ? styles.compact : ''}`}>
       <span className={styles.label}>{t('common.language')}</span>
       <select
         aria-label={t('common.language')}

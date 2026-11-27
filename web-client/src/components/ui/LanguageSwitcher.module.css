@@ -11,18 +11,20 @@
   backdrop-filter: var(--chrome-blur);
 }
 
-.fixed {
-  position: fixed;
-  top: 12px;
-  right: 104px;
-  z-index: 1500;
+.compact {
+  height: 38px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 12px;
+  background: rgba(10, 12, 20, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
-@media (max-width: 639px) {
-  .fixed {
-    top: 8px;
-    right: 96px;
-  }
+.compact select {
+  max-width: 110px;
+  min-height: 36px;
 }
 
 .label {

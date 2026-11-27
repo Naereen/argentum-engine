@@ -94,7 +94,7 @@ export function PreferencesPanel({ compact = false }: { compact?: boolean }) {
         <header className={s.sectionHead}>
           <h2 className={s.sectionTitle}>{t('settings.language')}</h2>
         </header>
-        <LanguageSwitcher floating={false} />
+        <LanguageSwitcher />
       </section>
       <section className={s.section}>
         <header className={s.sectionHead}>

@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/store/authStore'
 import { ArgentumMark } from './ArgentumMark'
 import { FullscreenButton } from './FullscreenButton'
+import { LanguageSwitcher } from './LanguageSwitcher'
 import { ChatButton } from '@/components/messages/ChatButton'
 import shell from './PageShell.module.css'
 
@@ -67,6 +68,7 @@ export function PageShell({ title, actions, fit = false, width = 'normal', hideA
         <div className={shell.topBarEnd}>
           {actions}
           <ChatButton />
+          <LanguageSwitcher compact />
           <FullscreenButton compact />
           {!hideAccount && <AuthWidget />}
         </div>

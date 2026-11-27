@@ -22,7 +22,7 @@ function TranslatedHelp() {
 function App() {
   return (
     <I18nextProvider i18n={i18n}>
-      <LanguageSwitcher floating={false} />
+      <LanguageSwitcher />
       <TranslatedHelp />
     </I18nextProvider>
   )

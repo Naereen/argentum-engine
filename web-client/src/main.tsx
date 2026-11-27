@@ -9,7 +9,6 @@ import 'keyrune/css/keyrune.min.css'
 import './styles/set-symbols.css'
 import { initAnalytics } from './utils/analytics'
 import i18n from './i18n'
-import { LanguageSwitcher } from './components/ui/LanguageSwitcher'
 
 void i18n.on('languageChanged', (language) => {
   document.documentElement.lang = language
@@ -156,7 +155,6 @@ createRoot(rootElement).render(
         <ChatDock />
         <ConnectionStatusLayer />
       </Suspense>
-      <LanguageSwitcher />
     </BrowserRouter>
   </StrictMode>
 )
