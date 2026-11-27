@@ -53,7 +53,25 @@ internal object OtariaRules {
         if (OtariaBoard.distance(player.position, destination) !in 1L..maximum) {
             return ExecutionResult.error(state, "The destination is outside the player's movement range")
         }
-        val nextMode = mode.copy(players = mode.players + (playerId to player.copy(position = destination)))
+        val combatOpponentId = mode.players.entries
+            .firstOrNull { (otherId, other) ->
+                otherId != playerId && otherId in state.activePlayers && other.position == destination
+            }
+            ?.key
+        val nextTurn = mode.turn?.let { turn ->
+            if (combatOpponentId == null) turn
+            else turn.copy(
+                movementCombatOpponentId = combatOpponentId,
+                action = if (turn.action == OtariaTurnAction.MOVE) OtariaTurnAction.COMBAT else turn.action,
+                encounterAction = if (turn.encounterAction == OtariaTurnAction.MOVE) {
+                    OtariaTurnAction.COMBAT
+                } else turn.encounterAction,
+            )
+        }
+        val nextMode = mode.copy(
+            players = mode.players + (playerId to player.copy(position = destination)),
+            turn = nextTurn,
+        )
         return ExecutionResult.success(
             state.copy(otaria = nextMode),
             listOf(OtariaPlayerMovedEvent(playerId, player.position, destination)),
@@ -61,7 +79,7 @@ internal object OtariaRules {
     }
 
     fun maximumMovementDistance(state: GameState, playerId: EntityId): Long =
-        if (state.projectedState.getBattlefieldControlledBy(playerId).size >= 10) 1L else 2L
+        if (state.projectedState.getBattlefieldControlledBy(playerId).size >= 10) 2L else 4L
 
     fun startLocationExploration(
         state: GameState,
@@ -124,11 +142,10 @@ internal object OtariaRules {
                 return ExecutionResult.error(state, "The location has no explorations remaining")
             }
         }
-        val managerId = if (!pileEmpty) {
-            val seats = state.activePlayers
-            if (seats.size < 2) return ExecutionResult.error(state, "No opponent can manage the exploration")
-            seats[(seats.indexOf(explorerId) + 1) % seats.size]
-        } else null
+        val seats = state.activePlayers
+        // A last survivor kept in the game by an unfinished encounter has no opponent to manage a draw.
+        val drawsCard = !pileEmpty && seats.size >= 2
+        val managerId = if (drawsCard) seats[(seats.indexOf(explorerId) + 1) % seats.size] else null
         val landDefinition = if (takeLand) {
             val subtype = basicLandSubtype(tile.color)
             val landName = subtype.value
@@ -149,8 +166,8 @@ internal object OtariaRules {
             updatedPlayer = added.player
             events.add(OtariaCardAddedToReserveEvent(explorerId, added.cardId, landDefinition.name))
         }
-        if (pileEmpty) {
-            events.add(OtariaExplorationEmptyEvent(explorerId, source))
+        if (!drawsCard) {
+            if (pileEmpty) events.add(OtariaExplorationEmptyEvent(explorerId, source))
             return ExecutionResult.success(
                 current.copy(otaria = mode.copy(players = mode.players + (explorerId to updatedPlayer))),
                 events,

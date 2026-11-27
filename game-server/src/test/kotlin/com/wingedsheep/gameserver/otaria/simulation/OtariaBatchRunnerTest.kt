@@ -24,6 +24,16 @@ class OtariaBatchRunnerTest : FunSpec({
     fun config(matches: Int = 1, maxActions: Int = 3) =
         OtariaSimulationConfig(matches = matches, seed = 41, ai = fast, maxActions = maxActions)
 
+    test("headless simulations enforce a zero AI action delay") {
+        val zero = OtariaSimulationConfig(aiThinkingDelayMs = 0)
+        zero.validate()
+
+        val delayed = OtariaSimulationConfig(aiThinkingDelayMs = 100)
+        shouldThrow<IllegalArgumentException> {
+            delayed.validate()
+        }.message shouldBe "Otaria simulations must use a 0 ms AI action delay"
+    }
+
     test("seeded full-AI setup resets the game and records every seat and map tile") {
         val runner = OtariaBatchRunner(cards)
         val first = runner.simulate(config(), 41, "first")

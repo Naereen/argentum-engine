@@ -41,6 +41,8 @@ data class OtariaSimulationConfig(
     val matches: Int = 10,
     val players: Int = 3,
     val seed: Long = 1,
+    /** Headless Otaria simulations never pace AI actions; spectator mode owns configurable delays. */
+    val aiThinkingDelayMs: Long = 0,
     val maxTurns: Int = 500,
     val maxActions: Int = 100_000,
     val timeoutMinutes: Int = 30,
@@ -54,6 +56,7 @@ data class OtariaSimulationConfig(
     fun validate() {
         require(matches > 0) { "matches must be positive" }
         require(players in 3..5) { "Otaria requires 3 to 5 players" }
+        require(aiThinkingDelayMs == 0L) { "Otaria simulations must use a 0 ms AI action delay" }
         require(maxTurns > 0 && maxActions > 0) { "Simulation limits must be positive" }
         require(timeoutMinutes > 0) { "timeoutMinutes must be positive" }
         require(parallelism > 0) { "parallelism must be positive" }

@@ -117,9 +117,9 @@ class OtariaPlaytestService(
         aiEnabled = ai.aiEnabledToggle,
         decks = startingPacks.decks,
         limitations = listOf(
-            "Experimental playtest, not a complete campaign. Movement, preparation, player combat and creature/boss encounters can be tested.",
-            "Encounters use initiative, individual mana, direct creature combat, captures and retreat; their left-hand manager can be human or AI.",
-            "Some exploration events and supply cards are not implemented. An unsupported exploration reports an error and may leave the turn waiting; start a new playtest to continue testing.",
+            "experimental-playtest",
+            "encounter-rules",
+            "unsupported-exploration",
         ),
         missingCards = OtariaSuppliesCatalog.missingCardDefinitions(cards),
     )

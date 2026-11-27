@@ -99,6 +99,12 @@ object CombatDefenders {
                 adjacentOpponent(state, attackingPlayer, state.getPreviousPlayer(attackingPlayer))
         }
         val mode = state.otaria ?: return normal
+        val movementCombatOpponentId = mode.turn?.movementCombatOpponentId
+        if (attackingPlayer == state.activePlayerId && movementCombatOpponentId != null &&
+            movementCombatOpponentId in state.activePlayers
+        ) {
+            return setOf(movementCombatOpponentId)
+        }
         val attackingEncounter = mode.encounters[attackingPlayer]
         if (attackingEncounter != null) return normal.filterTo(mutableSetOf()) { it in attackingEncounter.participants }
         val encountersInRange = mode.encounters.keys.filter {

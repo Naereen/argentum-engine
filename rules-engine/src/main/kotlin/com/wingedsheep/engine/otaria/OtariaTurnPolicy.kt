@@ -26,6 +26,9 @@ internal object OtariaTurnPolicy {
                 OtariaTurnAction.PREPARE -> Step.END
                 OtariaTurnAction.COMBAT -> Step.BEGIN_COMBAT
             }
+            Step.OTARIA_MOVEMENT -> if (turn.movementCombatOpponentId != null) {
+                Step.BEGIN_COMBAT
+            } else step.next()
             Step.OTARIA_EXPLORATION ->
                 when {
                     !turn.explorationFinished -> Step.END

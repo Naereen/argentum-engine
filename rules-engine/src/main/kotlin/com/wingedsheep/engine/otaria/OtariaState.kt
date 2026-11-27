@@ -142,6 +142,8 @@ data class OtariaTurn(
     val explorationFinished: Boolean = false,
     val encounterInitiative: OtariaInitiativeSide? = null,
     val encounterAction: OtariaTurnAction? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val movementCombatOpponentId: EntityId? = null,
 )
 
 /**

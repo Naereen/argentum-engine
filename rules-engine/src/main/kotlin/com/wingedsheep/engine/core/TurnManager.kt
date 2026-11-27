@@ -1420,7 +1420,7 @@ class TurnManager(
                         context = DecisionContext(sourceName = "Explorer of Otaria"),
                         options = listOf("Move", "Explore", "Prepare", "Combat"),
                         optionMetadata = listOf(
-                            OptionMetadata(description = "Move one or two spaces after your main phase."),
+                            OptionMetadata(description = "Move up to four spaces after your main phase, or two if encumbered."),
                             OptionMetadata(description = "Explore your terrain or a starred location."),
                             OptionMetadata(description = "Add reserve cards to your library before drawing."),
                             OptionMetadata(description = "Draw, then take a combat phase."),

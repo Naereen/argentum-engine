@@ -16,6 +16,7 @@ import com.wingedsheep.engine.core.engineSerializersModule
 import com.wingedsheep.engine.core.revealsInformation
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
+import com.wingedsheep.engine.mechanics.combat.CombatDefenders
 import com.wingedsheep.engine.mechanics.layers.Layer
 import com.wingedsheep.engine.mechanics.layers.SerializableModification
 import com.wingedsheep.engine.mechanics.layers.addFloatingEffect
@@ -157,26 +158,26 @@ class OtariaRulesTest : FunSpec({
         wrongType.events shouldBe emptyList()
     }
 
-    test("unopposed movement is one or two spaces and leaves other board state unchanged") {
+    test("unopposed movement is up to four spaces and leaves other board state unchanged") {
         val initial = game()
         val start = requireNotNull(initial.otaria).players.getValue(p1).position
         val one = OtariaBoard.neighbours(start).first()
         val two = OtariaBoard.tiles.keys.first { OtariaBoard.distance(start, it) == 2L }
-        val three = OtariaBoard.tiles.keys.first { OtariaBoard.distance(start, it) == 3L }
-        val moved = OtariaRules.moveUnopposed(initial, p1, two)
+        val four = OtariaBoard.tiles.keys.first { OtariaBoard.distance(start, it) == 4L }
+        val moved = OtariaRules.moveUnopposed(initial, p1, four)
         moved.error shouldBe null
         val after = requireNotNull(moved.state.otaria)
-        after.players.getValue(p1).position shouldBe two
+        after.players.getValue(p1).position shouldBe four
         after.explorationsUsed shouldBe requireNotNull(initial.otaria).explorationsUsed
         after.starPile shouldBe requireNotNull(initial.otaria).starPile
-        moved.events.single() shouldBe OtariaPlayerMovedEvent(p1, start, two)
+        moved.events.single() shouldBe OtariaPlayerMovedEvent(p1, start, four)
         moved.events.single().revealsInformation shouldBe true
         ClientEventTransformer.transform(moved.events, p2, moved.state) shouldBe emptyList()
         val json = Json { serializersModule = engineSerializersModule; allowStructuredMapKeys = true }
         json.decodeFromString<ExecutionResult>(json.encodeToString(moved)) shouldBe moved
         requireNotNull(initial.otaria).players.getValue(p1).position shouldBe start
         OtariaRules.moveUnopposed(initial, p1, one).error shouldBe null
-        for (destination in listOf(start, three, OtariaPosition(-1, 0))) {
+        for (destination in listOf(start, OtariaPosition(-1, 0))) {
             val denied = OtariaRules.moveUnopposed(initial, p1, destination)
             denied.error shouldNotBe null
             denied.state shouldBe initial
@@ -195,11 +196,37 @@ class OtariaRulesTest : FunSpec({
         blocked.state shouldBe pending.state
     }
 
+    test("landing exactly on another player starts combat against that player") {
+        val base = game()
+        val start = requireNotNull(base.otaria).players.getValue(p1).position
+        val destination = OtariaBoard.neighbours(start).first()
+        val baseMode = requireNotNull(base.otaria)
+        val p2State = baseMode.players.getValue(p2)
+        val positionedMode = baseMode.copy(players = baseMode.players + (
+            p2 to p2State.copy(position = destination)
+        ))
+        val positioned = base.copy(otaria = positionedMode)
+        val withTurn = positioned.copy(otaria = positionedMode.copy(
+            turn = OtariaTurn(p1, 1, OtariaTurnAction.MOVE),
+        ))
+
+        val moved = OtariaRules.moveUnopposed(withTurn, p1, destination)
+        moved.error shouldBe null
+        val after = requireNotNull(moved.state.otaria)
+        after.players.getValue(p1).position shouldBe destination
+        after.turn?.movementCombatOpponentId shouldBe p2
+        after.turn?.action shouldBe OtariaTurnAction.COMBAT
+        CombatDefenders.legalDefendingPlayers(moved.state, p1) shouldBe setOf(p2)
+
+        val empty = OtariaRules.moveUnopposed(withTurn, p1, OtariaBoard.neighbours(start).last())
+        requireNotNull(empty.state.otaria).turn?.movementCombatOpponentId shouldBe null
+    }
+
     test("movement counts projected control and excludes phased-out permanents at the ten-permanent threshold") {
         val base = game()
         val start = requireNotNull(base.otaria).players.getValue(p1).position
-        val one = OtariaBoard.neighbours(start).first()
         val two = OtariaBoard.tiles.keys.first { OtariaBoard.distance(start, it) == 2L }
+        val four = OtariaBoard.tiles.keys.first { OtariaBoard.distance(start, it) == 4L }
         fun addPermanent(state: GameState, id: EntityId, owner: EntityId, controller: EntityId): GameState =
             state.withEntity(id, ComponentContainer.of(
                 card("Permanent", owner), OwnerComponent(owner), ControllerComponent(controller),
@@ -207,18 +234,18 @@ class OtariaRulesTest : FunSpec({
 
         var nine = base
         for (index in 1..9) nine = addPermanent(nine, EntityId("permanent-$index"), p1, p1)
-        OtariaRules.moveUnopposed(nine, p1, two).error shouldBe null
+        OtariaRules.moveUnopposed(nine, p1, four).error shouldBe null
         val tenth = EntityId("permanent-10")
         val ten = addPermanent(nine, tenth, p1, p1)
-        val denied = OtariaRules.moveUnopposed(ten, p1, two)
+        val denied = OtariaRules.moveUnopposed(ten, p1, four)
         denied.error shouldNotBe null
         denied.state shouldBe ten
-        OtariaRules.moveUnopposed(ten, p1, one).error shouldBe null
+        OtariaRules.moveUnopposed(ten, p1, two).error shouldBe null
 
         val phasedOut = ten.updateEntity(tenth) { it.with(PhasedOutComponent(p1)) }
-        OtariaRules.moveUnopposed(phasedOut, p1, two).error shouldBe null
+        OtariaRules.moveUnopposed(phasedOut, p1, four).error shouldBe null
         val opponentPermanent = addPermanent(nine, tenth, p2, p2)
-        OtariaRules.moveUnopposed(opponentPermanent, p1, two).error shouldBe null
+        OtariaRules.moveUnopposed(opponentPermanent, p1, four).error shouldBe null
         val stolen = opponentPermanent.addFloatingEffect(
             layer = Layer.CONTROL,
             modification = SerializableModification.ChangeController(p1),
@@ -227,8 +254,8 @@ class OtariaRulesTest : FunSpec({
             context = EffectContext(tenth, p1),
         )
         stolen.getEntity(tenth)?.get<ControllerComponent>()?.playerId shouldBe p2
-        OtariaRules.moveUnopposed(stolen, p1, two).error shouldNotBe null
-        OtariaRules.moveUnopposed(stolen, p1, one).error shouldBe null
+        OtariaRules.moveUnopposed(stolen, p1, four).error shouldNotBe null
+        OtariaRules.moveUnopposed(stolen, p1, two).error shouldBe null
     }
 
     test("the first special exploration cannot be at the player's own start") {
@@ -269,9 +296,6 @@ class OtariaRulesTest : FunSpec({
         val positioned = move(game(), p1, OtariaLocation.ORDER_ENCAMPMENT)
         val mode = requireNotNull(positioned.otaria)
         val player = mode.players.getValue(p1)
-        val noOpponent = positioned
-            .updateEntity(p2) { it.with(PlayerLostComponent(LossReason.CONCESSION)) }
-            .updateEntity(p3) { it.with(PlayerLostComponent(LossReason.CONCESSION)) }
         val invalidStates = listOf(
             positioned.copy(otaria = null),
             positioned.copy(gameOver = true),
@@ -283,7 +307,6 @@ class OtariaRulesTest : FunSpec({
             positioned.copy(otaria = mode.copy(
                 explorationsUsed = mode.explorationsUsed + (OtariaLocation.ORDER_ENCAMPMENT to -1),
             )),
-            noOpponent,
         )
         for (invalid in invalidStates) {
             val result = startLocation(invalid, p1)
@@ -642,6 +665,29 @@ class OtariaRulesTest : FunSpec({
         val denied = startLocation(reshufflable, p1)
         denied.error shouldNotBe null
         denied.state shouldBe reshufflable
+    }
+
+    test("a last surviving explorer explores without drawing when no opponent can manage the card") {
+        val base = game()
+            .updateEntity(p2) { it.with(PlayerLostComponent(LossReason.LIFE_ZERO)) }
+            .updateEntity(p3) { it.with(PlayerLostComponent(LossReason.EMPTY_LIBRARY)) }
+        val mode = requireNotNull(base.otaria)
+        val card = OtariaPileCard("Spell", OtariaCardKind.NONCREATURE)
+        val initial = base.copy(otaria = mode.copy(
+            colorPiles = mode.colorPiles + (Color.GREEN to OtariaExplorationPile(listOf(card))),
+        ))
+        val registry = CardRegistry().also { it.register(CardDefinition.basicLand("Forest", Subtype.FOREST)) }
+        val result = OtariaRules.startTerrainExploration(initial, p1, takeLand = true, cardRegistry = registry)
+        result.error shouldBe null
+        val after = requireNotNull(result.state.otaria)
+        after.pendingExploration shouldBe null
+        after.colorPiles shouldBe requireNotNull(initial.otaria).colorPiles
+        val landId = after.players.getValue(p1).reserve.single()
+        result.events shouldBe listOf(OtariaCardAddedToReserveEvent(p1, landId, "Forest"))
+        val declined = OtariaRules.startTerrainExploration(initial, p1, takeLand = false, cardRegistry = registry)
+        declined.error shouldBe null
+        declined.state shouldBe initial
+        declined.events shouldBe emptyList()
     }
 
     test("missing piles and bad basic-land definitions fail atomically") {

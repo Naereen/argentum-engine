@@ -35,7 +35,7 @@ data class OtariaTurnChoiceContinuation(val playerId: EntityId) : AnswerContinua
 internal data class FinishOtariaEncounterEntryContinuation(val actorId: EntityId) : AutomaticContinuation
 
 @Serializable
-internal data class OtariaEncounterInitiativeContinuation(val actorId: EntityId) : AnswerContinuation
+data class OtariaEncounterInitiativeContinuation(val actorId: EntityId) : AnswerContinuation
 
 @Serializable
 data class OtariaEncounterManaChoiceContinuation(

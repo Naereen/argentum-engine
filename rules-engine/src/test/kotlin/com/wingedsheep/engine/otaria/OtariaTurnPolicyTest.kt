@@ -83,6 +83,11 @@ class OtariaTurnPolicyTest : FunSpec({
             Step.DECLARE_ATTACKERS, Step.DECLARE_BLOCKERS, Step.FIRST_STRIKE_COMBAT_DAMAGE,
             Step.COMBAT_DAMAGE, Step.END_COMBAT, Step.POSTCOMBAT_MAIN, Step.END, Step.CLEANUP,
         )
+        steps(turn.copy(action = OtariaTurnAction.MOVE, movementCombatOpponentId = players[1])) shouldBe listOf(
+            Step.UNTAP, Step.UPKEEP, Step.PRECOMBAT_MAIN, Step.OTARIA_MOVEMENT, Step.BEGIN_COMBAT,
+            Step.DECLARE_ATTACKERS, Step.DECLARE_BLOCKERS, Step.FIRST_STRIKE_COMBAT_DAMAGE,
+            Step.COMBAT_DAMAGE, Step.END_COMBAT, Step.POSTCOMBAT_MAIN, Step.END, Step.CLEANUP,
+        )
     }
 
     test("failed retreat and unfinished exploration skip their optional phases") {

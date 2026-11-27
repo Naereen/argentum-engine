@@ -320,6 +320,23 @@ class GamePlayHandler(
 
         val gameSessionId = playerSession.currentGameSessionId
         if (gameSessionId == null) {
+            val identity = sessionRegistry.getIdentityByWsId(session.id)
+            val spectatingGameId = identity?.currentSpectatingGameId
+            if (spectatingGameId != null) {
+                val spectated = gameRepository.findById(spectatingGameId)
+                val isFullAiOtaria = spectated != null &&
+                    spectated.adminSnapshot().seats.isNotEmpty() &&
+                    spectated.adminSnapshot().seats.all { it.isAi } &&
+                    spectated.adminSnapshot().started &&
+                    spectated.getStateSnapshot()?.otaria != null
+                if (isFullAiOtaria) {
+                    logger.info("Spectator ${playerSession.playerName} ended full-AI Otaria game $spectatingGameId")
+                    require(spectated != null)
+                    abandonGame(spectated, "The full-AI Otaria match was ended from the spectator view.")
+                    identity.currentSpectatingGameId = null
+                    return
+                }
+            }
             sender.sendError(session, ErrorCode.GAME_NOT_FOUND, "Not in a game")
             return
         }
