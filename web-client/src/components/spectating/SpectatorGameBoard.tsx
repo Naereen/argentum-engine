@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useGameStore } from '@/store/gameStore.ts'
 import { useTranslation } from 'react-i18next'
 import { SpectatorContext } from '../../contexts/SpectatorContext'
@@ -56,6 +57,7 @@ const OPPONENT_RING = 'rgba(255, 158, 70, 0.85)'
 export function SpectatorGameBoard() {
   const spectatingState = useGameStore((state) => state.spectatingState)
   const stopSpectating = useGameStore((state) => state.stopSpectating)
+  const cancelGame = useGameStore((state) => state.cancelGame)
   const spectatorBottomSeatId = useGameStore((state) => state.spectatorBottomSeatId)
   const setSpectatorBottomSeat = useGameStore((state) => state.setSpectatorBottomSeat)
 
@@ -103,6 +105,7 @@ export function SpectatorGameBoard() {
           player2Name={spectatingState.player2Name}
           seatIds={isMultiPod ? players.map((p) => p.playerId) : [spectatingState.player1Id, spectatingState.player2Id]}
           onBack={stopSpectating}
+          onEndFullAi={players.length > 0 && players.every((p) => p.isAi) ? cancelGame : undefined}
           {...(isMultiPod
             ? {
                 matchupOverride: players.map((p) => p.name).join(' · '),
@@ -154,6 +157,7 @@ function SpectatorLoadingView({
   onBack: () => void
 }) {
   const { t } = useTranslation()
+  const [confirmingEnd, setConfirmingEnd] = useState(false)
   return (
     <div style={styles.container}>
       <div style={styles.loadingContent}>
@@ -179,6 +183,7 @@ function SpectatorHeader({
   player2Name,
   seatIds,
   onBack,
+  onEndFullAi,
   matchupOverride,
   seatSwitcher,
 }: {
@@ -187,6 +192,7 @@ function SpectatorHeader({
   /** The seats in matchup order: their portraits flank "A vs B" (a pod's lead the roster). */
   seatIds: readonly (string | null)[]
   onBack: () => void
+  onEndFullAi?: () => void
   /** Multiplayer pods: full roster text instead of "A vs B". */
   matchupOverride?: string
   /** Multiplayer pods: cycle which seat's perspective anchors the bottom half. */
@@ -229,6 +235,25 @@ function SpectatorHeader({
       ) : (
         /* Spacer to balance the back button */
         <div style={styles.headerSpacer} />
+      )}
+      {onEndFullAi && (
+        confirmingEnd ? (
+          <div style={styles.endConfirm}>
+            <button
+              onClick={() => { onEndFullAi(); setConfirmingEnd(false) }}
+              style={styles.endButton}
+            >
+              {t('spectator.confirmEndFullAi')}
+            </button>
+            <button onClick={() => setConfirmingEnd(false)} style={styles.backButton}>
+              {t('common.cancel')}
+            </button>
+          </div>
+        ) : (
+          <button onClick={() => setConfirmingEnd(true)} style={styles.endButton}>
+            {t('spectator.endFullAi')}
+          </button>
+        )
       )}
     </div>
   )
@@ -351,6 +376,22 @@ const styles: Record<string, React.CSSProperties> = {
   headerSpacer: {
     width: 'min(120px, 12vw)',
     flexShrink: 0,
+  },
+
+  endConfirm: {
+    display: 'flex',
+    gap: 6,
+  },
+
+  endButton: {
+    padding: '8px 12px',
+    fontSize: 13,
+    background: 'var(--gradient-danger)',
+    color: 'white',
+    border: '1px solid rgba(255, 255, 255, 0.15)',
+    borderRadius: 'var(--chrome-radius)',
+    cursor: 'pointer',
+    fontWeight: 600,
   },
 
   // Back button used in header and loading view

@@ -58,6 +58,12 @@ const COLOR_NAMES: Record<StartingColor, string> = {
 const API = '/api/dev/otaria'
 const DEFAULT_AI_ACTION_DELAY_MS = 100
 
+const limitationKeyByText: Record<string, string> = {
+  'Experimental playtest, not a complete campaign. Movement, preparation, player combat and creature/boss encounters can be tested.': 'experimental-playtest',
+  'Encounters use initiative, individual mana, direct creature combat, captures and retreat; their left-hand manager can be human or AI.': 'encounter-rules',
+  'Some exploration events and supply cards are not implemented. An unsupported exploration reports an error and may leave the turn waiting; start a new playtest to continue testing.': 'unsupported-exploration',
+}
+
 export async function readOtariaResponse(response: Response): Promise<unknown> {
   if (!response.ok && response.status === 404) {
     throw new Error('Otaria playtesting is only available on a local server with game.dev-endpoints.enabled=true.')
@@ -521,7 +527,10 @@ export function OtariaPlaytestContents({
       <div className={styles.details}>
         <section className={`${pageStyles.panel} ${styles.notice}`} aria-labelledby="otaria-limits">
           <h2 id="otaria-limits">{t('otaria.beforeYouPlay')}</h2>
-          <ul>{options.limitations.map((limitation) => <li key={limitation}>{t(`otaria.limitations.${limitation}`, { defaultValue: limitation })}</li>)}</ul>
+          <ul>{options.limitations.map((limitation) => {
+            const key = limitationKeyByText[limitation] ?? limitation
+            return <li key={limitation}>{t(`otaria.limitations.${key}`, { defaultValue: limitation })}</li>
+          })}</ul>
           <p>{t('otaria.inGameInstructions')}</p>
           <Link to="/help/playing#otaria-map">{t('otaria.interfaceGuide')}</Link>
           {options.missingCards.length > 0 && <details>

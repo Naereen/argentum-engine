@@ -46,7 +46,7 @@ describe('Otaria movement decision', () => {
       prompt: 'Choose your action for this turn',
       options: ['Move', 'Explore', 'Prepare', 'Combat'],
       optionMetadata: [
-        { description: 'Move one or two spaces after your main phase.' },
+        { description: 'Move up to four spaces after your main phase, or two if encumbered.' },
         { description: 'Explore your terrain or a starred location.' },
         { description: 'Add reserve cards to your library before drawing.' },
         { description: 'Draw, then take a combat phase.' },
@@ -60,7 +60,7 @@ describe('Otaria movement decision', () => {
     expect(html).toContain('Explorer')
     expect(html).toContain('Préparer')
     expect(html).toContain('Combat')
-    expect(html).toContain('Déplacez-vous d&#x27;une ou deux cases après votre phase principale.')
+    expect(html).toContain('Déplacez-vous jusqu&#x27;à quatre cases après votre phase principale, ou deux cases en cas d&#x27;encombrement.')
     expect(html).toContain('Voir le champ de bataille')
     expect(html).toContain('Confirmer')
     await i18n.changeLanguage('en')

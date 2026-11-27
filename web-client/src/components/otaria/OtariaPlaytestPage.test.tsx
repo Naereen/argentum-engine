@@ -19,7 +19,7 @@ const options: OtariaPlaytestOptions = {
     { id: 'J25:Chaos', setCode: 'J25', theme: 'Chaos', color: 'OTHER',
       cards: { 'Averna, the Chaos Bloom': 1 }, startingLands: ['Forest', 'Island'], startingLandSource: 'DECK' },
   ],
-  limitations: ['Experimental playtest, not a complete campaign.'],
+  limitations: ['experimental-playtest'],
   missingCards: ['Missing creature'],
 }
 
@@ -54,6 +54,27 @@ describe('Otaria playtest launch panel', () => {
     expect(html).not.toContain('7 commons')
     expect(html).toContain('ms-g ms-cost')
     expect(html).toContain('Otaria map')
+  })
+
+  it('translates the Otaria playtest limitations in French', async () => {
+    await i18n.changeLanguage('fr')
+    try {
+      const html = render({
+        options: {
+          ...options,
+          limitations: [
+            'Experimental playtest, not a complete campaign. Movement, preparation, player combat and creature/boss encounters can be tested.',
+            'Encounters use initiative, individual mana, direct creature combat, captures and retreat; their left-hand manager can be human or AI.',
+            'Some exploration events and supply cards are not implemented. An unsupported exploration reports an error and may leave the turn waiting; start a new playtest to continue testing.',
+          ],
+        },
+      })
+      expect(html).toContain('Partie expérimentale, pas une campagne complète.')
+      expect(html).toContain('Les rencontres utilisent l&#x27;initiative')
+      expect(html).toContain('Une exploration non prise en charge signale une erreur')
+    } finally {
+      await i18n.changeLanguage('en')
+    }
   })
 
   describe('Otaria API responses', () => {

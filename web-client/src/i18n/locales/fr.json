@@ -1984,6 +1984,8 @@
   "spectator": {
     "connecting": "Connexion à la partie…",
     "backToOverview": "Retour à la vue d'ensemble",
+    "endFullAi": "Terminer la partie IA",
+    "confirmEndFullAi": "Terminer",
     "spectating": "Spectateur",
     "cycleBottomView": "Changer le joueur dont le point de vue occupe le bas du plateau",
     "viewSeat": "Vue : {{name}}",
@@ -2762,8 +2764,8 @@
   },
   "otaria": {
     "playtest": "Test d'Otaria",
-    "pageTitle": "Explorateur d'Otaria",
-    "pageSubtitle": "Jouez contre des explorateurs IA, invitez des explorateurs humains ou observez une table entièrement autonome en accéléré. Une version locale en cours de développement, pas encore une campagne terminée.",
+    "pageTitle": "Explorateurs d'Otaria",
+    "pageSubtitle": "Jouez contre des explorateurs IA, invitez des explorateurs humains ou observez une table entièrement autonome en accéléré. Ce mode de jeu est une version locale en cours de développement, pas encore une campagne terminée.",
     "loading": "Chargement des paquets de départ et de l'état du test…",
     "retry": "Réessayer",
     "localPlaytest": "Test local",
@@ -2831,7 +2833,10 @@
     "interfaceGuide": "Lire le guide de l'interface d'Otaria",
     "limitations": {
       "missing-feature": "Cette fonctionnalité n'est pas encore implémentée.",
-      "unsupported-event": "Cet événement n'est pas pris en charge dans le test."
+      "unsupported-event": "Cet événement n'est pas pris en charge dans le test.",
+      "experimental-playtest": "Partie expérimentale, pas une campagne complète. Les déplacements, la préparation, les combats entre joueurs et les rencontres avec les créatures ou les boss peuvent être testés.",
+      "encounter-rules": "Les rencontres utilisent l'initiative, une réserve de mana individuelle, les combats directs contre les créatures, les captures et la retraite ; leur gestionnaire peut être humain ou IA.",
+      "unsupported-exploration": "Certains événements d'exploration et cartes de ravitaillement ne sont pas implémentés. Une exploration non prise en charge signale une erreur et peut laisser le tour en attente ; démarrez une nouvelle partie test pour poursuivre les essais."
     },
     "missingSupply": "{{count}} cartes de ravitaillement manquantes",
     "surpriseBooster": "Un booster Jumpstart surprise",
@@ -2930,7 +2935,7 @@
       "combat": "Combat"
     },
     "turnActionDescriptions": {
-      "move": "Déplacez-vous d'une ou deux cases après votre phase principale.",
+      "move": "Déplacez-vous jusqu'à quatre cases après votre phase principale, ou deux cases en cas d'encombrement.",
       "explore": "Explorez votre terrain ou un lieu marqué d'une étoile.",
       "prepare": "Ajoutez des cartes de la réserve à votre bibliothèque avant de piocher.",
       "combat": "Piochez, puis passez dans une phase de combat."

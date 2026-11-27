@@ -1984,6 +1984,8 @@
   "spectator": {
     "connecting": "Connecting to match…",
     "backToOverview": "Back to overview",
+    "endFullAi": "End full-AI match",
+    "confirmEndFullAi": "End match",
     "spectating": "Spectating",
     "cycleBottomView": "Cycle which player's view anchors the bottom of the board",
     "viewSeat": "View: {{name}}",
@@ -2831,7 +2833,10 @@
     "interfaceGuide": "Read the Otaria interface guide",
     "limitations": {
       "missing-feature": "This feature is not implemented yet.",
-      "unsupported-event": "This event is not supported in the playtest."
+      "unsupported-event": "This event is not supported in the playtest.",
+      "experimental-playtest": "Experimental playtest, not a complete campaign. Movement, preparation, player combat and creature/boss encounters can be tested.",
+      "encounter-rules": "Encounters use initiative, individual mana, direct creature combat, captures and retreat; their left-hand manager can be human or AI.",
+      "unsupported-exploration": "Some exploration events and supply cards are not implemented. An unsupported exploration reports an error and may leave the turn waiting; start a new playtest to continue testing."
     },
     "missingSupply": "{{count}} supply cards still missing",
     "surpriseBooster": "A surprise Jumpstart booster",
@@ -2930,7 +2935,7 @@
       "combat": "Combat"
     },
     "turnActionDescriptions": {
-      "move": "Move one or two spaces after your main phase.",
+      "move": "Move up to four spaces after your main phase, or two if encumbered.",
       "explore": "Explore your terrain or a starred location.",
       "prepare": "Add reserve cards to your library before drawing.",
       "combat": "Draw, then take a combat phase."
