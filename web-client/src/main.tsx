@@ -44,6 +44,9 @@ const AiSandboxPage = lazy(() =>
 const OtariaPlaytestPage = lazy(() =>
   import('./components/otaria/OtariaPlaytestPage').then(({ OtariaPlaytestPage }) => ({ default: OtariaPlaytestPage }))
 )
+const OtariaSimulationPage = lazy(() =>
+  import('./components/otaria/OtariaPlaytestPage').then(({ OtariaSimulationPage }) => ({ default: OtariaSimulationPage }))
+)
 const LibraryPage = lazy(() =>
   import('./pages/LibraryPage').then(({ LibraryPage }) => ({ default: LibraryPage }))
 )
@@ -125,6 +128,7 @@ createRoot(rootElement).render(
           <Route path="/cubes/shared/:code" element={<SharedCubePage />} />
           <Route path="/scenario" element={<ScenarioBuilderPage />} />
           <Route path="/otaria" element={<OtariaPlaytestPage />} />
+          <Route path="/otaria/simulations" element={<OtariaSimulationPage />} />
           <Route path="/sets" element={<SetGuidePage />} />
           <Route path="/set-completion" element={<SetCompletionPage />} />
           <Route path="/login/verify" element={<LoginVerifyPage />} />

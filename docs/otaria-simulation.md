@@ -173,6 +173,14 @@ end of the run, **also with `--quiet`**. JSONL remains the authoritative raw rec
 remain fatal rather than silently omitting a requested report; lines and reports already written survive.
 The final summary is produced only after the run finishes, not when a process is forcibly interrupted.
 
+## Web visualization
+
+The `/otaria` local playtest page discovers completed batch JSONL and summary files from
+`simulation-results/otaria/`. This is the default `--output` directory and it is resolved from both
+the repository working directory and a `game-server` process working directory. Set `--output` on
+`just otaria-simulate` to another repository-relative directory to keep it under the same discovery
+path, or run the server and simulation CLI from the repository root for the simplest setup.
+
 ## Basic statistical summary
 
 - Counts total matches, completed matches, real bot victories, draws, failures, truncated matches and

@@ -2,11 +2,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { Color } from '@/types'
-import { OtariaPlaytestContents, readOtariaResponse, type OtariaPlaytestOptions } from './OtariaPlaytestPage'
+import { MatchTimeline, OtariaPlaytestContents, OtariaSimulationPage, OtariaSimulationResults, readOtariaResponse, type OtariaPlaytestOptions } from './OtariaPlaytestPage'
 import { I18nextProvider } from 'react-i18next'
 import i18n from '@/i18n'
+import type { ReactNode } from 'react'
 
-vi.mock('@/components/admin/DevPage', () => ({ DevPage: () => null }))
+vi.mock('@/components/admin/DevPage', () => ({
+  DevPage: ({ title, children }: { title: ReactNode, children: ReactNode }) =>
+    <section><h1>{title}</h1>{children}</section>,
+}))
 vi.mock('@/components/ui/PageShell', () => ({ pageStyles: {} }))
 
 const options: OtariaPlaytestOptions = {
@@ -41,6 +45,51 @@ function render(overrides: Partial<Parameters<typeof OtariaPlaytestContents>[0]>
 }
 
 describe('Otaria playtest launch panel', () => {
+  it('renders the dedicated simulation-results LAB page', () => {
+    const html = renderToStaticMarkup(<I18nextProvider i18n={i18n}><MemoryRouter><OtariaSimulationPage /></MemoryRouter></I18nextProvider>)
+    expect(html).toContain('Simulation results')
+    expect(html).not.toContain('Set out for Otaria')
+  })
+
+  it('shows loading instead of a blank simulation LAB while the API loads', () => {
+    const html = renderToStaticMarkup(<I18nextProvider i18n={i18n}><MemoryRouter><OtariaSimulationResults /></MemoryRouter></I18nextProvider>)
+    expect(html).toContain('Loading simulation batches')
+  })
+
+  it('renders a readable match timeline with turn and action details', () => {
+    const match = {
+      metadata: {
+        matchId: 'match-7', timestamp: '2026-11-27T22:00:00Z', seed: 2, playerCount: 3,
+        seats: [
+          { playerId: 'otaria-ai-1', resolvedProfileId: 'live', startingLocation: 'CABAL_CITY' },
+          { playerId: 'otaria-ai-2', resolvedProfileId: 'live', startingLocation: 'URZA' },
+          { playerId: 'otaria-ai-3', resolvedProfileId: 'live', startingLocation: 'TAZEEM' },
+        ],
+      },
+      turns: [{
+        turnNumber: 1,
+        activePlayerId: 'otaria-ai-1',
+        chosenActions: [{ playerId: 'otaria-ai-1', action: { type: 'OtariaMoveAction', destination: 'Forest' } }],
+        steps: [{
+          sequence: 12,
+          actorId: 'otaria-ai-1',
+          action: { type: 'OtariaMoveAction', destination: 'Forest' },
+          nextTurnNumber: 1,
+          changes: [{ playerId: 'otaria-ai-1', before: { librarySize: 20, handSize: 5, reserveCount: 2, life: 15, active: true }, after: { librarySize: 19, handSize: 5, reserveCount: 2, life: 15, active: true } }],
+          decisions: [{ type: 'EXPLORATION', playerId: 'otaria-ai-1', detail: 'Forest' }],
+        }],
+      }],
+      outcome: { status: 'COMPLETED', winnerId: 'otaria-ai-1', totalTurns: 1, totalActions: 1, reason: 'LIFE_ZERO' },
+      failure: null,
+    }
+    const html = renderToStaticMarkup(<I18nextProvider i18n={i18n}><MemoryRouter><MatchTimeline match={match} /></MemoryRouter></I18nextProvider>)
+    expect(html).toContain('Turn')
+    expect(html).toContain('Seat 1')
+    expect(html).toContain('Otaria Move Action')
+    expect(html).toContain('EXPLORATION')
+    expect(html).toContain('Library Size')
+  })
+
   it('offers every supported AI table size, server decks and explicit limitations', () => {
     const html = render()
     expect(html).toContain('3 players total')
@@ -97,9 +146,9 @@ describe('Otaria playtest launch panel', () => {
         .rejects.toThrow('empty or invalid JSON response for Otaria (HTTP 200)')
     })
 
-    it('preserves the disabled-dev-endpoint guidance for an empty 404', async () => {
+    it('preserves unavailable-server guidance for an empty 404', async () => {
       await expect(readOtariaResponse(new Response(null, { status: 404 })))
-        .rejects.toThrow('game.dev-endpoints.enabled=true')
+        .rejects.toThrow('unavailable on this server')
     })
   })
 

@@ -38,6 +38,8 @@ class OtariaBatchRunner(
 ) {
     fun run(config: OtariaSimulationConfig): Path {
         config.validate()
+        val batchStartedInstant = Instant.now()
+        val batchStarted = batchStartedInstant.toString()
         val directory = Path.of(config.output)
         Files.createDirectories(directory)
         val batchId = UUID.randomUUID().toString()
@@ -86,7 +88,10 @@ class OtariaBatchRunner(
         } finally {
             executor.shutdownNow()
         }
-        val summary = statistics.summarize()
+        val batchFinishedInstant = Instant.now()
+        val batchFinished = batchFinishedInstant.toString()
+        val durationSeconds = java.time.Duration.between(batchStartedInstant, batchFinishedInstant).seconds.coerceAtLeast(0)
+        val summary = statistics.summarize(batchStarted, batchFinished, durationSeconds)
         val summaryMarkdown = OtariaMarkdownReports.summary(summary, reports.fileName.toString())
         val summaryFile = directory.resolve("batch-$batchId-summary.md")
         Files.writeString(summaryFile, summaryMarkdown, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)

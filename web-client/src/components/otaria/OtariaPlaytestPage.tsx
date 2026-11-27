@@ -46,6 +46,71 @@ export interface OtariaPlaytestOptions {
   missingCards: string[]
 }
 
+interface OtariaSimulationMatchSummary {
+  matchId: string
+  timestamp: string
+  seed: number
+  playerCount: number
+  status: 'COMPLETED' | 'FAILED' | 'TRUNCATED'
+  winnerId: string | null
+  totalTurns: number
+  totalActions: number
+  reason: string
+  failureType: string | null
+}
+
+interface OtariaSimulationBatch {
+  batchId: string
+  jsonlFile: string
+  startedAt: string | null
+  finishedAt: string | null
+  durationSeconds: number | null
+  summary: {
+    matches: number
+    completedMatches: number
+    botVictories: number
+    draws: number
+    failedMatches: number
+    truncatedMatches: number
+    botVictoryRate: number
+  } | null
+}
+
+interface OtariaSimulationMatch {
+  metadata: {
+    matchId: string
+    timestamp: string
+    seed: number
+    playerCount: number
+    seats: Array<{ playerId: string; resolvedProfileId: string; startingLocation: string }>
+  }
+  turns: Array<{
+    turnNumber: number
+    activePlayerId: string
+    chosenActions: Array<{ playerId: string; action: unknown }>
+    steps: Array<{
+      sequence: number
+      actorId: string
+      action: unknown
+      nextTurnNumber: number
+      changes: Array<{
+        playerId: string
+        before: Record<string, unknown>
+        after: Record<string, unknown>
+      }>
+      decisions: Array<{ type: string; playerId: string; detail: string | null }>
+    }>
+  }>
+  outcome: {
+    status: string
+    winnerId: string | null
+    totalTurns: number
+    totalActions: number
+    reason: string
+  }
+  failure: { type: string; message: string; turnNumber: number | null } | null
+}
+
 const COLOR_NAMES: Record<StartingColor, string> = {
   [Color.WHITE]: 'white',
   [Color.BLUE]: 'blue',
@@ -55,7 +120,8 @@ const COLOR_NAMES: Record<StartingColor, string> = {
   OTHER: 'otherColor',
 }
 
-const API = '/api/dev/otaria'
+const API = '/api/otaria'
+const SIMULATION_API = '/api/dev/otaria'
 const DEFAULT_AI_ACTION_DELAY_MS = 100
 
 const limitationKeyByText: Record<string, string> = {
@@ -66,7 +132,7 @@ const limitationKeyByText: Record<string, string> = {
 
 export async function readOtariaResponse(response: Response): Promise<unknown> {
   if (!response.ok && response.status === 404) {
-    throw new Error('Otaria playtesting is only available on a local server with game.dev-endpoints.enabled=true.')
+    throw new Error('Otaria playtesting is unavailable on this server.')
   }
   const text = await response.text()
   let body: unknown
@@ -86,6 +152,298 @@ export async function readOtariaResponse(response: Response): Promise<unknown> {
     throw new Error(detail || `The server could not process Otaria (HTTP ${response.status}). Check the server log and try again.`)
   }
   return body
+}
+
+function actionName(action: unknown): string {
+  if (action && typeof action === 'object' && 'type' in action && typeof action.type === 'string') {
+    return action.type.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())
+  }
+  return 'Action'
+}
+
+function actionDetails(action: unknown): string[] {
+  if (!action || typeof action !== 'object') return []
+  return Object.entries(action as Record<string, unknown>)
+    .filter(([key]) => key !== 'type')
+    .slice(0, 6)
+    .map(([key, value]) => {
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return `${key}: ${String(value)}`
+      }
+      if (value && typeof value === 'object') return `${key}: ${JSON.stringify(value)}`
+      return `${key}: —`
+    })
+}
+
+function resourceDelta(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const fields = ['librarySize', 'handSize', 'reserveCount', 'life', 'active']
+  return fields.flatMap((field) => {
+    if (before[field] === after[field]) return []
+    const label = field.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase())
+    return [`${label}: ${String(before[field] ?? '—')} → ${String(after[field] ?? '—')}`]
+  })
+}
+
+function formatSimulationTime(value: string | null): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)
+}
+
+function formatSimulationDuration(seconds: number | null): string {
+  if (seconds === null || seconds < 0) return '—'
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const remainingSeconds = seconds % 60
+  if (hours > 0) return `${hours}h ${minutes}m ${remainingSeconds}s`
+  if (minutes > 0) return `${minutes}m ${remainingSeconds}s`
+  return `${remainingSeconds}s`
+}
+
+export function OtariaSimulationResults() {
+  const { t } = useTranslation()
+  const [available, setAvailable] = useState<boolean | null>(null)
+  const [batches, setBatches] = useState<OtariaSimulationBatch[]>([])
+  const [selectedBatch, setSelectedBatch] = useState<string | null>(null)
+  const [matches, setMatches] = useState<OtariaSimulationMatchSummary[]>([])
+  const [selectedMatch, setSelectedMatch] = useState<OtariaSimulationMatch | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const response = await fetch(`${SIMULATION_API}/simulations`, { signal: controller.signal })
+        if (response.status === 404) {
+          if (!controller.signal.aborted) setAvailable(false)
+          if (!controller.signal.aborted) setLoading(false)
+          return
+        }
+        const data = await readOtariaResponse(response) as OtariaSimulationBatch[]
+        if (!controller.signal.aborted) {
+          setAvailable(true)
+          setBatches(data)
+          setSelectedBatch(data[0]?.batchId ?? null)
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('otaria.simulationsCouldNotLoad'))
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
+      }
+    })()
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    if (!available || !selectedBatch) {
+      setMatches([])
+      setSelectedMatch(null)
+      return
+    }
+    const controller = new AbortController()
+    setMatches([])
+    setSelectedMatch(null)
+    void (async () => {
+      try {
+        const response = await fetch(`${SIMULATION_API}/simulations/${encodeURIComponent(selectedBatch)}/matches`, { signal: controller.signal })
+        const data = await readOtariaResponse(response) as OtariaSimulationMatchSummary[]
+        if (!controller.signal.aborted) setMatches(data)
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('otaria.simulationsCouldNotLoad'))
+      }
+    })()
+    return () => controller.abort()
+  }, [available, selectedBatch])
+
+  const openMatch = async (matchId: string) => {
+    if (!selectedBatch) return
+    setSelectedMatch(null)
+    setError(null)
+    try {
+      const response = await fetch(
+        `${SIMULATION_API}/simulations/${encodeURIComponent(selectedBatch)}/matches/${encodeURIComponent(matchId)}`,
+      )
+      setSelectedMatch(await readOtariaResponse(response) as OtariaSimulationMatch)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('otaria.simulationsCouldNotLoad'))
+    }
+  }
+
+  const batch = batches.find((candidate) => candidate.batchId === selectedBatch)
+  return (
+    <section className={`${pageStyles.panel} ${styles.simulations}`} aria-labelledby="otaria-simulations">
+      <div className={styles.simulationHeading}>
+        <div>
+          <p className={styles.eyebrow}>{t('otaria.simulationLab')}</p>
+          <h2 id="otaria-simulations">{t('otaria.simulationResults')}</h2>
+        </div>
+        {batches.length > 0 && <label className={styles.batchSelect}>
+          {t('otaria.simulationBatch')}
+          <select className={pageStyles.input} value={selectedBatch ?? ''} onChange={(event) => setSelectedBatch(event.target.value)}>
+            {batches.map((candidate) => <option key={candidate.batchId} value={candidate.batchId}>
+              {candidate.batchId.slice(0, 8)}
+            </option>)}
+          </select>
+        </label>}
+      </div>
+      {loading && <p className={pageStyles.muted} role="status">{t('otaria.loadingSimulationResults')}</p>}
+      {!loading && available === false && <p role="alert" className={styles.error}>{t('otaria.simulationLabUnavailable')}</p>}
+      {!loading && error && <p role="alert" className={styles.error}>{error}</p>}
+      {!loading && !error && batches.length === 0 && <p className={pageStyles.muted}>{t('otaria.noSimulationResults')}</p>}
+      {batch?.summary && <div className={styles.simulationStats}>
+        <div><strong>{batch.summary.completedMatches}</strong><span>{t('otaria.completedMatches')}</span></div>
+        <div><strong>{batch.summary.botVictories}</strong><span>{t('otaria.botVictories')}</span></div>
+        <div><strong>{batch.summary.draws}</strong><span>{t('otaria.draws')}</span></div>
+        <div><strong>{batch.summary.failedMatches}</strong><span>{t('otaria.failedMatches')}</span></div>
+        <div><strong>{Math.round(batch.summary.botVictoryRate * 100)}%</strong><span>{t('otaria.victoryRate')}</span></div>
+      </div>}
+      {batch && <div className={styles.batchTiming}>
+        <span><strong>{t('otaria.startedAt')}</strong> {formatSimulationTime(batch.startedAt)}</span>
+        <span><strong>{t('otaria.finishedAt')}</strong> {formatSimulationTime(batch.finishedAt)}</span>
+        <span><strong>{t('otaria.duration')}</strong> {formatSimulationDuration(batch.durationSeconds)}</span>
+      </div>}
+      {matches.length > 0 && <div className={styles.matchBrowser}>
+        <div className={styles.matchList}>
+          <h3>{t('otaria.matches', { count: matches.length })}</h3>
+          <div className={styles.matchRows}>
+            {matches.map((match) => <button
+              type="button"
+              key={match.matchId}
+              className={styles.matchRow}
+              aria-pressed={selectedMatch?.metadata.matchId === match.matchId}
+              onClick={() => void openMatch(match.matchId)}
+            >
+              <span className={`${styles.statusDot} ${styles[match.status.toLowerCase()]}`} aria-hidden />
+              <span><strong>{match.matchId.split('-').slice(-1)[0]}</strong><small>{match.totalTurns} {t('otaria.turns')} · {match.totalActions} {t('otaria.actions')}</small></span>
+              <span className={styles.matchStatus}>{match.status}</span>
+            </button>)}
+          </div>
+        </div>
+        {selectedMatch ? <MatchTimeline match={selectedMatch} /> : <p className={styles.timelinePlaceholder}>{t('otaria.selectMatch')}</p>}
+      </div>}
+    </section>
+  )
+}
+
+export function MatchTimeline({ match }: { match: OtariaSimulationMatch }) {
+  const { t } = useTranslation()
+  const [page, setPage] = useState(0)
+  const [decisionsOnly, setDecisionsOnly] = useState(false)
+  const turns = decisionsOnly
+    ? match.turns.filter((turn) => turn.steps.some((step) => step.decisions.length > 0))
+    : match.turns
+  const pageSize = 10
+  const pageCount = Math.max(1, Math.ceil(turns.length / pageSize))
+  const safePage = Math.min(page, pageCount - 1)
+  const visibleTurns = turns.slice(safePage * pageSize, (safePage + 1) * pageSize)
+  const seatLabel = (playerId: string) => {
+    const seatIndex = match.metadata.seats.findIndex((seat) => seat.playerId === playerId)
+    return seatIndex >= 0 ? `${t('otaria.seatShort', { number: seatIndex + 1 })} · ${playerId}` : playerId
+  }
+  return (
+    <div className={styles.timeline}>
+      <header className={styles.matchHeader}>
+        <div>
+          <p className={styles.eyebrow}>{t('otaria.match')}</p>
+          <h3>{match.metadata.matchId}</h3>
+        </div>
+        <span className={`${styles.outcome} ${styles[match.outcome.status.toLowerCase()]}`}>{match.outcome.status}</span>
+      </header>
+      <div className={styles.matchFacts}>
+        <span><strong>{t('otaria.seed')}</strong> {match.metadata.seed}</span>
+        <span><strong>{t('otaria.players')}</strong> {match.metadata.playerCount}</span>
+        <span><strong>{t('otaria.reason')}</strong> {match.outcome.reason}</span>
+      </div>
+      {match.failure && <p className={styles.failure}><strong>{match.failure.type}</strong>: {match.failure.message}</p>}
+      <div className={styles.turnToolbar}>
+        <button type="button" className={styles.filterButton} aria-pressed={decisionsOnly}
+          onClick={() => { setDecisionsOnly((value) => !value); setPage(0) }}>
+          {t('otaria.turnFilterDecisions')}
+        </button>
+        <div className={styles.pagination}>
+          <button type="button" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>←</button>
+          <span>{t('otaria.turnRange', {
+            start: turns.length === 0 ? 0 : safePage * pageSize + 1,
+            end: Math.min((safePage + 1) * pageSize, turns.length),
+            total: turns.length,
+          })}</span>
+          <button type="button" disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)}>→</button>
+        </div>
+      </div>
+      {visibleTurns.length === 0
+        ? <p className={styles.timelinePlaceholder}>{t('otaria.noMatchingTurns')}</p>
+        : <div className={styles.turns}>
+          {visibleTurns.map((turn, turnIndex) => (
+            <details className={styles.turn} key={`${turn.turnNumber}-${turn.activePlayerId}`} open={safePage === 0 && turnIndex === 0}>
+              <summary>
+                <span className={styles.turnNumber}>{turn.turnNumber}</span>
+                <span className={styles.turnSummary}>
+                  <strong>{t('otaria.turn')} · {seatLabel(turn.activePlayerId)}</strong>
+                  <small>{turn.steps.length} {t('otaria.actions')}</small>
+                </span>
+                <span className={styles.turnChosen}>
+                  {turn.chosenActions.map((choice, index) => <span key={index}>{actionName(choice.action)}</span>)}
+                </span>
+              </summary>
+              <div className={styles.turnSteps}>
+                {turn.steps.map((step) => {
+                  const detail = actionDetails(step.action)
+                  const changed = step.changes.filter((change) =>
+                    JSON.stringify(change.before) !== JSON.stringify(change.after))
+                  return (
+                    <article className={styles.step} key={step.sequence}>
+                      <div className={styles.stepSequence}>#{step.sequence}</div>
+                      <div className={styles.stepBody}>
+                        <div className={styles.stepTitle}>
+                          <strong>{actionName(step.action)}</strong>
+                          <span>{seatLabel(step.actorId)}</span>
+                        </div>
+                        {detail.length > 0 && <div className={styles.actionDetails}>
+                          {detail.map((entry) => <code key={entry}>{entry}</code>)}
+                        </div>}
+                        {step.decisions.length > 0 && <div className={styles.decisionFlags}>
+                          {step.decisions.map((decision, index) => <span key={`${decision.type}-${index}`}>
+                            {decision.type}{decision.detail ? ` · ${decision.detail}` : ''}
+                          </span>)}
+                        </div>}
+                        {changed.length > 0 && <div className={styles.resourceChanges}>
+                          {changed.map((change) => {
+                            const deltas = resourceDelta(change.before, change.after)
+                            return deltas.length > 0
+                              ? <span key={change.playerId}><strong>{seatLabel(change.playerId)}</strong>: {deltas.join(' · ')}</span>
+                              : null
+                          })}
+                        </div>}
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </details>
+          ))}
+        </div>}
+    </div>
+  )
+}
+
+export function OtariaSimulationPage() {
+  const { t } = useTranslation()
+  return (
+    <DevPage
+      section={t('otaria.playtest')}
+      title={t('otaria.simulationResults')}
+      subtitle={t('otaria.simulationLab')}
+      dev
+      width="full"
+    >
+      <OtariaSimulationResults />
+    </DevPage>
+  )
 }
 
 export function OtariaPlaytestPage() {
@@ -311,7 +669,6 @@ export function OtariaPlaytestPage() {
       section={t('otaria.playtest')}
       title={t('otaria.pageTitle')}
       subtitle={t('otaria.pageSubtitle')}
-      dev
     >
       {loading && <p role="status">{t('otaria.loading')}</p>}
       {error && <div role="alert" className={styles.error}>

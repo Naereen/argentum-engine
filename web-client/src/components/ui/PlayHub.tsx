@@ -196,6 +196,28 @@ export function PlayHub({
                   </span>
                 </button>
               ))}
+              {group.id === 'NOW' && (
+                <button
+                  type="button"
+                  className={styles.tile}
+                  data-testid="mode-otaria"
+                  onClick={() => navigate('/otaria')}
+                >
+                  <span className={styles.icon} data-group="NOW" aria-hidden>
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="8" />
+                      <path d="M12 4v16M4 12h16M7 7l10 10M17 7L7 17" />
+                    </svg>
+                  </span>
+                  <span className={styles.tileText}>
+                    <span className={styles.tileTop}>
+                      <span className={styles.tileLabel}>{t('play.otaria.label')}</span>
+                      <span className={styles.tilePlayers}>{t('play.otaria.players')}</span>
+                    </span>
+                    <span className={styles.tileCaption}>{t('play.otaria.caption')}</span>
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         ))}

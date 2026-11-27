@@ -6,7 +6,6 @@ import com.wingedsheep.gameserver.otaria.OtariaLobbyCreateRequest
 import com.wingedsheep.gameserver.otaria.OtariaLobbyJoinRequest
 import com.wingedsheep.gameserver.otaria.OtariaLobbyMemberRequest
 import com.wingedsheep.gameserver.otaria.OtariaLobbyReadyRequest
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -20,8 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
-@RequestMapping("/api/dev/otaria")
-@ConditionalOnProperty(name = ["game.dev-endpoints.enabled"], havingValue = "true")
+@RequestMapping("/api/otaria", "/api/dev/otaria")
 class OtariaPlaytestController(private val playtest: OtariaPlaytestService) {
     @GetMapping
     fun options() = playtest.options()

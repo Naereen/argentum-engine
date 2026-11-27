@@ -61,6 +61,9 @@ data class OtariaBatchSummary(
     val decisionsByType: Map<String, Int>,
     val allMatches: OtariaStatisticalCohort,
     val victoriousMatches: OtariaStatisticalCohort,
+    val startedAt: String? = null,
+    val finishedAt: String? = null,
+    val durationSeconds: Long? = null,
 )
 
 /** Keeps numeric observations for exact medians, never whole match logs or game states. */
@@ -129,7 +132,11 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
         }
     }
 
-    fun summarize(): OtariaBatchSummary {
+    fun summarize(
+        startedAt: String? = null,
+        finishedAt: String? = null,
+        durationSeconds: Long? = null,
+    ): OtariaBatchSummary {
         val matches = all.turns.size
         val victories = victorious.turns.size
         return OtariaBatchSummary(
@@ -140,6 +147,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             botVictoryRate = if (matches == 0) 0.0 else victories.toDouble() / matches,
             winsByBot = wins.toMap(), outcomesByReason = reasons.toMap(), decisionsByType = decisions.toMap(),
             allMatches = all.summarize(), victoriousMatches = victorious.summarize(),
+            startedAt = startedAt, finishedAt = finishedAt, durationSeconds = durationSeconds,
         )
     }
 }
