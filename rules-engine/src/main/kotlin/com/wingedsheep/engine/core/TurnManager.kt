@@ -1409,6 +1409,7 @@ class TurnManager(
         val otaria = current.otaria
         val selectedTurn = otaria?.turn
         if (otaria != null && playerId in otaria.players &&
+            current.activePlayerId == playerId &&
             (selectedTurn == null || selectedTurn.turnNumber != current.turnNumber || selectedTurn.playerId != playerId)
         ) {
             return current.suspendForDecision(

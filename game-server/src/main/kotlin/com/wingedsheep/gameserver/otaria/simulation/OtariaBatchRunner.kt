@@ -8,6 +8,7 @@ import com.wingedsheep.engine.registry.PrintingRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.gameserver.otaria.OtariaStartingPacks
 import com.wingedsheep.gameserver.otaria.OtariaSuppliesCatalog
+import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.model.CardEntry
 import com.wingedsheep.sdk.model.Deck
 import com.wingedsheep.sdk.model.EntityId
@@ -222,10 +223,30 @@ class OtariaBatchRunner(
                 }
                 attempted = null
                 val decision = current.pendingDecision
+                if (decision == null && current.otaria != null &&
+                    current.step in listOf(Step.OTARIA_PREPARATION, Step.OTARIA_MOVEMENT, Step.OTARIA_EXPLORATION)
+                ) {
+                    val advanced = services.turnManager.advanceStep(current)
+                    check(advanced.outcome !is Outcome.Rejected) { "Otaria phase advance rejected: ${advanced.outcome}" }
+                    state = advanced.state
+                    advanced.events.forEach { event ->
+                        if (event is OtariaTurnActionChosenEvent) {
+                            progress(config, "Match $label | Turn ${advanced.state.turnNumber} | ${event.playerId} chose ${event.action}")
+                        }
+                    }
+                    current = advanced.state
+                    continue
+                }
                 attempted = if (decision != null) {
                     SubmitDecision(decision.playerId, bot(current, decision.playerId).respondToDecision(current, decision))
                 } else {
-                    val seat = requireNotNull(current.priorityPlayerId) { "No decision or priority holder" }
+                    val seat = if (current.otaria != null &&
+                        current.step in listOf(Step.OTARIA_PREPARATION, Step.OTARIA_MOVEMENT, Step.OTARIA_EXPLORATION)
+                    ) {
+                        requireNotNull(current.activePlayerId) { "Otaria action phase has no active player" }
+                    } else {
+                        requireNotNull(current.priorityPlayerId) { "No decision or priority holder" }
+                    }
                     bot(current, seat).chooseAction(current)
                 }
                 attempted = chooseAction?.invoke(current, attempted) ?: attempted

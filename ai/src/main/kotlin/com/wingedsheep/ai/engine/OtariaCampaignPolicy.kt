@@ -28,7 +28,9 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
             ?.takeIf { it.question.id == decision.id } ?: return null
         return when (val choice = suspension.answer) {
             is OtariaTurnChoiceContinuation -> {
-                if (choice.playerId != seat || decision !is ChooseOptionDecision) return null
+                if (choice.playerId != seat || state.activePlayerId != seat ||
+                    decision !is ChooseOptionDecision
+                ) return null
                 val action = turnAction(state, seat, player)
                 check(action.ordinal in decision.options.indices) { "Missing Otaria turn action: $action" }
                 OptionChosenResponse(decision.id, action.ordinal)
@@ -42,7 +44,9 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
                 OptionChosenResponse(decision.id, 0)
             }
             is OtariaMovementChoiceContinuation -> {
-                if (choice.playerId != seat || decision !is ChooseOptionDecision) return null
+                if (choice.playerId != seat || state.activePlayerId != seat ||
+                    decision !is ChooseOptionDecision
+                ) return null
                 check(choice.destinations.size == decision.options.size && choice.destinations.isNotEmpty())
                 val fleeing = strongerThreats(state, seat, player.position).isNotEmpty()
                 val endgameTarget = if (state.turnNumber >= ENDGAME_TURN) {

@@ -142,6 +142,16 @@ class OtariaCampaignPolicyTest : FunSpec({
         }
     }
 
+    test("stale campaign decisions from a non-active seat are not answered") {
+        val inactive = game().copy(activePlayerId = seats[1])
+
+        val turnAsked = turn(inactive)
+        policy.respond(turnAsked, requireNotNull(turnAsked.pendingDecision)) shouldBe null
+
+        val (movementAsked, _) = movement(inactive)
+        policy.respond(movementAsked, requireNotNull(movementAsked.pendingDecision)) shouldBe null
+    }
+
     test("an active encounter is never abandoned in favor of exploring again") {
         val state = game()
         val mode = requireNotNull(state.otaria)
