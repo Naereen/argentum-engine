@@ -6547,7 +6547,7 @@ non-object shapes are the `Targets.*` presets.
   abilities worded "enchanted/equipped creature deals damage … to **any other target**" (e.g. Pain for All),
   where the dealer is the attached creature, not the ability's source permanent.
 - `target(TargetFilter.Creature)` — any creature.
-- `target(TargetFilter.CreatureYouControl)` / `CreatureOpponentControls` — controller-restricted.
+- `target(TargetFilter.CreatureYouControl)` / `CreatureOpponentControls` / `CreatureDefendingPlayerControls` — controller-restricted.
 - `target(TargetFilter.OtherCreatureYouControl)` — "another target creature you control"; excludes the source.
 - `Targets.Player` — any player.
 - `target(TargetFilter.Planeswalker)` — any planeswalker.

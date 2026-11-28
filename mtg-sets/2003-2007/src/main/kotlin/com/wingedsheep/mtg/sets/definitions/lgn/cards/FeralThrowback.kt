@@ -31,10 +31,10 @@ val FeralThrowback = card("Feral Throwback") {
     replacementEffect(EntersWithRevealCounters(countersPerReveal = 2))
 
     triggeredAbility {
-        val creatureOpponentControls = target(TargetFilter.CreatureOpponentControls)
+        val creatureDefendingPlayerControls = target(TargetFilter.CreatureDefendingPlayerControls)
         trigger = Triggers.self.attacks()
         optional = true
-        effect = Effects.Provoke(creatureOpponentControls)
+        effect = Effects.Provoke(creatureDefendingPlayerControls)
     }
 
     metadata {

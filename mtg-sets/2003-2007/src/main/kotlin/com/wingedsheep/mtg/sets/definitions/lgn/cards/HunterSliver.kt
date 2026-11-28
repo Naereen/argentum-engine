@@ -43,8 +43,8 @@ val HunterSliver = card("Hunter Sliver") {
         ability = GrantTriggeredAbility(
             ability = grantedTriggeredAbility {
                 trigger = Triggers.self.attacks()
-                val creatureOpponentControls = target(TargetFilter.CreatureOpponentControls)
-                effect = Effects.May(Effects.Provoke(creatureOpponentControls))
+                val creatureDefendingPlayerControls = target(TargetFilter.CreatureDefendingPlayerControls)
+                effect = Effects.May(Effects.Provoke(creatureDefendingPlayerControls))
             },
             filter = sliverFilter
         )

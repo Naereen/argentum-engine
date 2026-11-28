@@ -27,10 +27,10 @@ val LowlandTracker = card("Lowland Tracker") {
     keywords(Keyword.FIRST_STRIKE, Keyword.PROVOKE)
 
     triggeredAbility {
-        val creatureOpponentControls = target(TargetFilter.CreatureOpponentControls)
+        val creatureDefendingPlayerControls = target(TargetFilter.CreatureDefendingPlayerControls)
         trigger = Triggers.self.attacks()
         optional = true
-        effect = Effects.Provoke(creatureOpponentControls)
+        effect = Effects.Provoke(creatureDefendingPlayerControls)
     }
 
     metadata {

@@ -38,6 +38,7 @@ import com.wingedsheep.engine.state.components.identity.PlayerComponent
 import com.wingedsheep.engine.state.components.player.ManaPoolComponent
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.engine.handlers.PredicateEvaluator
+import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.view.ClientCombatTarget
 import com.wingedsheep.engine.view.ClientStateTransformer
 import com.wingedsheep.engine.view.DecisionMasker
@@ -197,6 +198,27 @@ class OtariaEncounterCombatTest : FunSpec({
         CombatDefenders.defendingPlayers(declared) shouldBe setOf(actor)
         services.turnManager.getValidBlockers(declared, actor).contains(defender) shouldBe false
         services.combatManager.declareBlockers(declared, actor, mapOf(defender to listOf(second))).error shouldContain "cannot also block"
+    }
+
+    test("defending-player targets exclude human attackers during Otaria encounter combat") {
+        val declared = declare(state())
+        val evaluator = PredicateEvaluator(registry)
+        val defendingCreatureFilter = GameObjectFilter.Creature.defendingPlayerControls()
+
+        evaluator.matches(
+            declared,
+            declared.projectedState,
+            first,
+            defendingCreatureFilter,
+            PredicateContext(controllerId = explorer),
+        ) shouldBe false
+        evaluator.matches(
+            declared,
+            declared.projectedState,
+            defender,
+            defendingCreatureFilter,
+            PredicateContext(controllerId = explorer),
+        ) shouldBe true
     }
 
     test("an unblocked attacker and encounter creature deal combat damage simultaneously") {

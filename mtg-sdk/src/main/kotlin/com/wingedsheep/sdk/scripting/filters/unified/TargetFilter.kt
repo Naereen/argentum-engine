@@ -114,6 +114,10 @@ data class TargetFilter(
         /** Target creature an opponent controls */
         val CreatureOpponentControls = TargetFilter(GameObjectFilter.Companion.Creature.opponentControls())
 
+        /** Target creature the defending player controls */
+        val CreatureDefendingPlayerControls =
+            TargetFilter(GameObjectFilter.Companion.Creature.defendingPlayerControls())
+
         /** Target other creature (excluding source) */
         val OtherCreature = TargetFilter(GameObjectFilter.Companion.Creature, excludeSelf = true)
 

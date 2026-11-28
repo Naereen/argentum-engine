@@ -4012,14 +4012,29 @@ class TriggerDetector(
                 kept.add(pending)
                 continue
             }
-            val first = triggers[slot]
-            val ctx = first.triggerContext
-            triggers[slot] = first.copy(triggerContext = ctx.copy(
-                damageAmount = (ctx.damageAmount ?: 0) + event.amount,
-                excessDamageAmount = ((ctx.excessDamageAmount ?: 0) + event.excessAmount).takeIf { it > 0 }
-            ))
+            if (slot < triggers.size) {
+                triggers[slot] = mergeSimultaneousDamage(triggers[slot], event)
+            } else {
+                val keptSlot = slot - triggers.size
+                if (keptSlot in kept.indices) {
+                    kept[keptSlot] = mergeSimultaneousDamage(kept[keptSlot], event)
+                } else {
+                    // Defensive: stale slots must never turn malformed trigger batches into a crash.
+                    // Start a separate copy of the trigger rather than indexing missing state.
+                    kept.add(pending)
+                    slots[key] = triggers.size + kept.lastIndex
+                }
+            }
         }
         return kept
+    }
+
+    private fun mergeSimultaneousDamage(pending: PendingTrigger, event: DamageDealtEvent): PendingTrigger {
+        val ctx = pending.triggerContext
+        return pending.copy(triggerContext = ctx.copy(
+            damageAmount = (ctx.damageAmount ?: 0) + event.amount,
+            excessDamageAmount = ((ctx.excessDamageAmount ?: 0) + event.excessAmount).takeIf { it > 0 }
+        ))
     }
 
     /**
