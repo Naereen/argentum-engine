@@ -78,4 +78,17 @@ class OtariaTelemetryTest : FunSpec({
         telemetry.finish().first().steps.single().nextTurnNumber shouldBe 8
         telemetry.end?.winnerId shouldBe seat
     }
+
+    test("missing Otaria mode does not make telemetry crash a match") {
+        snapshots(GameState()) shouldBe emptyMap()
+
+        val telemetry = OtariaTelemetry()
+        telemetry.record(
+            before,
+            ExecutionResult.success(before.copy(otaria = null, turnNumber = 8)),
+            PassPriority(seat),
+        )
+
+        telemetry.finish().single().steps.single().changes shouldBe emptyList()
+    }
 })

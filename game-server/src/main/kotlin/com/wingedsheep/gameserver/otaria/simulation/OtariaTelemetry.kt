@@ -121,7 +121,7 @@ data class OtariaMatchLog(
 )
 
 internal fun snapshots(state: GameState): Map<EntityId, OtariaResourceSnapshot> =
-    requireNotNull(state.otaria).players.mapValues { (id, player) ->
+    state.otaria?.players.orEmpty().mapValues { (id, player) ->
         OtariaResourceSnapshot(
             state.getZone(id, Zone.LIBRARY).size,
             state.getZone(id, Zone.HAND).size,
@@ -161,7 +161,9 @@ internal class OtariaTelemetry {
         turns.getOrPut(key) { mutableListOf() }.add(
             OtariaActionTelemetry(
                 actionCount, action.playerId, action, result.state.turnNumber,
-                old.map { (id, value) -> OtariaResourceChange(id, value, new.getValue(id)) },
+                old.mapNotNull { (id, value) ->
+                    new[id]?.let { after -> OtariaResourceChange(id, value, after) }
+                },
                 decisions,
             ),
         )
