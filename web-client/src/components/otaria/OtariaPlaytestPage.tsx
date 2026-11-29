@@ -516,7 +516,7 @@ export function OtariaSimulationResults() {
                   )}
                 </Pie>
                 <Tooltip />
-                <Legend />
+                <Legend verticalAlign="bottom" height={36} />
               </PieChart>
             </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noVictoryReasons')}</p>}
           </div>
@@ -539,7 +539,7 @@ export function OtariaSimulationResults() {
                   )}
                 </Pie>
                 <Tooltip />
-                <Legend />
+                <Legend verticalAlign="bottom" height={36} />
               </PieChart>
             </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noDeathReasons')}</p>}
           </div>
@@ -605,13 +605,9 @@ export function OtariaSimulationResults() {
                   dataKey="winRate"
                   nameKey="name"
                   cx="50%"
-                  cy="50%"
-                  outerRadius={78}
-                  label={({ name }) => {
-                    const profile = profileData.find((candidate) => candidate.name === name)
-                    if (!profile) return String(name)
-                    return `${profile.name}: ${profile.winRate.toFixed(1)}% (${profile.wins}/${profile.appearances})`
-                  }}
+                  cy="48%"
+                  outerRadius={70}
+                  labelLine={false}
                 >
                   {profileData.filter((profile) => profile.appearances > 0).map((profile, index) =>
                     <Cell key={profile.name} fill={chartColors[index % chartColors.length] ?? '#e3bd78'} />,
