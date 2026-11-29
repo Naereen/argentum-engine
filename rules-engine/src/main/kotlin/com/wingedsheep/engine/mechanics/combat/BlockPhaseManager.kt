@@ -81,9 +81,10 @@ internal class BlockPhaseManager(
         if (!CombatDefenders.isDefendingPlayer(state, blockingPlayer)) {
             return ExecutionResult.error(state, "You are not defending this combat")
         }
+        var normalizedBlockers = applyMandatoryProvokeAssignments(state, blockingPlayer, blockers)
         // The shared-turn team submits one declaration, validated as a whole.
         // Validate each blocker
-        for ((blockerId, attackerIds) in blockers) {
+        for ((blockerId, attackerIds) in normalizedBlockers) {
             val validation = validateBlocker(state, blockingPlayer, blockerId, attackerIds)
             if (validation != null) {
                 return ExecutionResult.error(state, validation)
@@ -91,26 +92,26 @@ internal class BlockPhaseManager(
         }
 
         // Check menace requirements
-        val menaceValidation = validateMenaceRequirements(state, blockers)
+        val menaceValidation = validateMenaceRequirements(state, normalizedBlockers)
         if (menaceValidation != null) {
             return ExecutionResult.error(state, menaceValidation)
         }
 
         // Check "can't be blocked except by N or more creatures" (Troll of Khazad-dûm)
-        val minBlockersValidation = validateMinBlockersRequirements(state, blockers)
+        val minBlockersValidation = validateMinBlockersRequirements(state, normalizedBlockers)
         if (minBlockersValidation != null) {
             return ExecutionResult.error(state, minBlockersValidation)
         }
 
         // Check max-blocker restrictions on attackers (CantBeBlockedByMoreThan)
-        val maxBlockersValidation = validateMaxBlockersRequirements(state, blockers)
+        val maxBlockersValidation = validateMaxBlockersRequirements(state, normalizedBlockers)
         if (maxBlockersValidation != null) {
             return ExecutionResult.error(state, maxBlockersValidation)
         }
 
         // Check blocker-count caps: global (Dueling Grounds — "No more than one creature can block
         // each combat") and per player this combat (Mirri, Weatherlight Duelist's attack trigger).
-        val blockerCountValidation = validateBlockerCountLimits(state, blockers.keys)
+        val blockerCountValidation = validateBlockerCountLimits(state, normalizedBlockers.keys)
         if (blockerCountValidation != null) {
             return ExecutionResult.error(state, blockerCountValidation)
         }
@@ -118,31 +119,31 @@ internal class BlockPhaseManager(
         // Check co-blocker requirements (CR 509.1b — "can't block alone" / "can't block unless an
         // X also blocks"). Depends on the whole proposed blocker group, not the attacker, so it's
         // validated here rather than per-blocker. Mirrors the co-attacker check in declare-attackers.
-        val coBlockerValidation = validateCoBlockerRequirements(state, state.projectedState, blockers.keys)
+        val coBlockerValidation = validateCoBlockerRequirements(state, state.projectedState, normalizedBlockers.keys)
         if (coBlockerValidation != null) {
             return ExecutionResult.error(state, coBlockerValidation)
         }
 
-        val eachRequirements = eachAttackerRequirements(state, blockingPlayer, blockers)
+        val eachRequirements = eachAttackerRequirements(state, blockingPlayer, normalizedBlockers)
         if (eachRequirements != null) {
-            if (eachRequirements != blockers) {
+            if (eachRequirements != normalizedBlockers) {
                 return ExecutionResult.error(state, "Creatures must obey the maximum possible blocking requirements")
             }
         } else {
             // Check "must be blocked" requirements (Alluring Scent, etc.)
-            val mustBeBlockedValidation = validateMustBeBlockedRequirements(state, blockingPlayer, blockers)
+            val mustBeBlockedValidation = validateMustBeBlockedRequirements(state, blockingPlayer, normalizedBlockers)
             if (mustBeBlockedValidation != null) {
                 return ExecutionResult.error(state, mustBeBlockedValidation)
             }
 
             // Check provoke "must block specific attacker" requirements
-            val provokeValidation = validateProvokeRequirements(state, blockingPlayer, blockers)
+            val provokeValidation = validateProvokeRequirements(state, blockingPlayer, normalizedBlockers)
             if (provokeValidation != null) {
                 return ExecutionResult.error(state, provokeValidation)
             }
 
             // Check projected must-block requirements (Grand Melee)
-            val projectedMustBlockValidation = validateProjectedMustBlockRequirements(state, blockingPlayer, blockers)
+            val projectedMustBlockValidation = validateProjectedMustBlockRequirements(state, blockingPlayer, normalizedBlockers)
             if (projectedMustBlockValidation != null) {
                 return ExecutionResult.error(state, projectedMustBlockValidation)
             }
@@ -153,15 +154,15 @@ internal class BlockPhaseManager(
         // without consent.
         val projected = state.projectedState
         val taxes = state.sharedTurnTeam(blockingPlayer).mapNotNull { member ->
-            val owned = blockers.keys.filterTo(mutableSetOf()) { projected.getController(it) == member }
+            val owned = normalizedBlockers.keys.filterTo(mutableSetOf()) { projected.getController(it) == member }
             CombatTaxes.blockTax(state, cardRegistry, owned, projected, predicateEvaluator = predicateEvaluator)
                 .takeIf { it > 0 }?.let { member to it }
         }.toMap()
         if (taxes.isNotEmpty()) {
-            return pauseForBlockTaxConfirmation(state, blockingPlayer, blockers, taxes)
+            return pauseForBlockTaxConfirmation(state, blockingPlayer, normalizedBlockers, taxes)
         }
 
-        return commitBlockDeclaration(state, blockingPlayer, blockers, taxEvents = emptyList())
+        return commitBlockDeclaration(state, blockingPlayer, normalizedBlockers, taxEvents = emptyList())
     }
 
     fun beginBlockerPiles(state: GameState, blockingPlayer: EntityId): ExecutionResult {
@@ -1307,6 +1308,47 @@ internal class BlockPhaseManager(
     /**
      * Validate provoke "must block specific attacker" requirements.
      */
+    private fun applyMandatoryProvokeAssignments(
+        state: GameState,
+        blockingPlayer: EntityId,
+        blockers: Map<EntityId, List<EntityId>>
+    ): Map<EntityId, List<EntityId>> {
+        val normalized = blockers.mapValues { (_, attackers) -> attackers.toMutableList() }.toMutableMap()
+        val projected = state.projectedState
+
+        val provokeConstraints = state.floatingEffects
+            .filter { it.effect.modification is SerializableModification.MustBlockSpecificAttacker }
+            .flatMap { floatingEffect ->
+                val modification =
+                    floatingEffect.effect.modification as SerializableModification.MustBlockSpecificAttacker
+                floatingEffect.effect.affectedEntities.map { blockerId -> blockerId to modification.attackerId }
+            }
+
+        for ((blockerId, attackerId) in provokeConstraints) {
+            val controller = projected.getController(blockerId)
+            if (controller !in state.sharedTurnTeam(blockingPlayer)) continue
+            if (blockerId !in state.getBattlefield()) continue
+            if (TappedBlockBypass.tappedPreventsBlocking(state, blockerId, cardRegistry, predicateEvaluator)) continue
+
+            val attackerContainer = state.getEntity(attackerId) ?: continue
+            if (!attackerContainer.has<AttackingComponent>()) continue
+            if (!canCreatureBlockAttacker(state, blockerId, attackerId, blockingPlayer, projected)) continue
+
+            val targets = normalized[blockerId].orEmpty().toMutableList()
+            if (attackerId in targets) continue
+
+            val capacity = maxPileMemberships(state, blockerId, Int.MAX_VALUE)
+            if (targets.size >= capacity) {
+                normalized[blockerId] = mutableListOf(attackerId)
+            } else {
+                targets.add(attackerId)
+                normalized[blockerId] = targets
+            }
+        }
+
+        return normalized.mapValues { (_, attackers) -> attackers.toList() }
+    }
+
     private fun validateProvokeRequirements(
         state: GameState,
         blockingPlayer: EntityId,

@@ -33,10 +33,14 @@ internal class JevActions(
         }
         if (action is DeclareBlockers) {
             val attackers = state.combat?.attackers.orEmpty().map { it.creatureId }
-            return action.copy(blockers = info.validBlockers.orEmpty().associateWith { blocker ->
+            val blockers = info.validBlockers.orEmpty().associateWith { blocker ->
                 cards("${label(blocker)} blocks which attackers? Obey evasion, menace and mandatory blocks.",
                     attackers, 0, info.blockerMaxBlockCounts?.get(blocker) ?: 1)
-            }.filterValues { it.isNotEmpty() })
+            }.filterValues { it.isNotEmpty() }.toMutableMap()
+            for ((blocker, targets) in info.mandatoryBlockerAssignments.orEmpty()) {
+                blockers[blocker] = targets.take(info.blockerMaxBlockCounts?.get(blocker) ?: 1)
+            }
+            return action.copy(blockers = blockers)
         }
         if (action is CrewVehicle) return if (action.alternativeCostFrom != null) action else action.copy(crewCreatures = powerPayment(info))
         if (action is SaddleMount) return action.copy(saddleCreatures = powerPayment(info))

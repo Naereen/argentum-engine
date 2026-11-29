@@ -3,8 +3,12 @@ package com.wingedsheep.engine.scenarios
 import com.wingedsheep.engine.core.StaticAbilityGrantedEvent
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.mechanics.combat.BlockStaticRules
+import com.wingedsheep.engine.mechanics.layers.Layer
+import com.wingedsheep.engine.mechanics.layers.SerializableModification
+import com.wingedsheep.engine.mechanics.layers.addFloatingEffect
 import com.wingedsheep.engine.state.components.battlefield.TappedComponent
 import com.wingedsheep.engine.state.components.combat.AttackingComponent
+import com.wingedsheep.engine.state.components.combat.BlockingComponent
 import com.wingedsheep.engine.support.GameTestDriver
 import com.wingedsheep.engine.support.TestCards
 import com.wingedsheep.sdk.core.Keyword
@@ -53,6 +57,23 @@ class FloatingMultiBlockTest : FunSpec({
         d.grant(w, CanBlockAnyNumber()); d.blocks(listOf(a,b),opp)
         d.legalActions(opp).single().blockerMaxBlockCounts!![w] shouldBe Int.MAX_VALUE
         d.declareBlockers(opp, mapOf(w to listOf(a,b))).error shouldBe null
+    }
+    test("provoke normalizes an omitted mandatory block instead of rejecting the declaration") {
+        val d = driver(); val me = d.activePlayer!!; val opp = d.getOpponent(me)
+        val attacker = d.putCreatureOnBattlefield(me, "Grizzly Bears")
+        val provoked = d.putCreatureOnBattlefield(opp, wall.name)
+        d.blocks(listOf(attacker), opp)
+        d.replaceState(d.state.addFloatingEffect(
+            layer = Layer.ABILITY,
+            modification = SerializableModification.MustBlockSpecificAttacker(attacker),
+            affectedEntities = setOf(provoked),
+            duration = Duration.EndOfTurn,
+            context = EffectContext(sourceId = attacker, controllerId = me),
+        ))
+
+        d.legalActions(opp).single().mandatoryBlockerAssignments shouldBe mapOf(provoked to listOf(attacker))
+        d.declareBlockers(opp, emptyMap()).error shouldBe null
+        d.state.getEntity(provoked)?.has<BlockingComponent>() shouldBe true
     }
     test("each-attacker requirement rejects partial declaration and suggests the complete block") {
         val d = driver(); val me = d.activePlayer!!; val opp = d.getOpponent(me)

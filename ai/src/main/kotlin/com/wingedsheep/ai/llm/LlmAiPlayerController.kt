@@ -755,7 +755,19 @@ class LlmAiPlayerController(
                     appendLine("  [${GameStateFormatter.actionLetter(i)}] ${card.name} ${card.power}/${card.toughness}$keywordStr$oracle")
                 }
                 appendLine()
-                appendLine("Reply with ONLY the blocking assignments, or NONE to not block.")
+                    val mandatory = declareBlockers.mandatoryBlockerAssignments.orEmpty()
+                    if (mandatory.isNotEmpty()) {
+                        appendLine("MANDATORY BLOCKS:")
+                        for ((blockerId, attackerIds) in mandatory) {
+                            val blockerName = state.cards[blockerId]?.name ?: blockerId.value
+                            val attackerNames = attackerIds.mapNotNull { attackerId ->
+                                state.cards[attackerId]?.name
+                            }.joinToString(", ")
+                            appendLine("- $blockerName must block $attackerNames")
+                        }
+                        appendLine()
+                    }
+                    appendLine("Reply with ONLY the blocking assignments, or NONE to not block.")
                 appendLine("Format: <blocker letter> blocks <attacker number>")
                 appendLine("Multiple blockers CAN block the same attacker (gang-block): \"A blocks 1, B blocks 1\"")
                 appendLine("Example: A blocks 1, B blocks 1, C blocks 2")
@@ -801,6 +813,10 @@ class LlmAiPlayerController(
 
             if (blockerMap.isEmpty()) {
                 logger.info("AI combat: no blocks declared")
+            }
+
+            for ((blockerId, targets) in declareBlockers.mandatoryBlockerAssignments.orEmpty()) {
+                blockerMap[blockerId] = targets.take(declareBlockers.blockerMaxBlockCounts?.get(blockerId) ?: 1)
             }
 
             return ActionResponse.SubmitAction(DeclareBlockers(playerId, blockerMap))
