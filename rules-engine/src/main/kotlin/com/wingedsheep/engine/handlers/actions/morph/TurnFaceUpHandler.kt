@@ -83,7 +83,7 @@ class TurnFaceUpHandler(
     }
 
     override fun validate(state: GameState, action: TurnFaceUp): String? {
-        val faceUpContext = faceUpContext(state, action.sourceId)
+        // val faceUpContext = faceUpContext(state, action.sourceId)
         if (!state.hasPriority(action.playerId)) {
             return "You don't have priority"
         }
@@ -203,7 +203,7 @@ class TurnFaceUpHandler(
     }
 
     override fun execute(state: GameState, action: TurnFaceUp): ExecutionResult {
-        val faceUpContext = faceUpContext(state, action.sourceId)
+        // val faceUpContext = faceUpContext(state, action.sourceId)
         var currentState = state
         val events = mutableListOf<GameEvent>()
 

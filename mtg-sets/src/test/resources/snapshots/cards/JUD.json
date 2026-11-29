@@ -99,6 +99,55 @@
     ]
 }
 
+// Anurid Barkripper
+{
+    "name": "Anurid Barkripper",
+    "manaCost": "{1}{G}{G}",
+    "typeLine": "Creature — Frog Beast",
+    "oracleText": "Threshold — This creature gets +2/+2 as long as there are seven or more cards in your graveyard.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "ConditionalStaticAbility",
+                "ability": {
+                    "type": "ModifyStats",
+                    "powerBonus": 2,
+                    "toughnessBonus": 2,
+                    "filter": {
+                        "baseFilter": "permanent",
+                        "scope": "Self"
+                    }
+                },
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "Count",
+                        "player": "You",
+                        "zone": "Graveyard"
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 7
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "104",
+        "artist": "Randy Gallegos",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/3/33255dfd-f8a9-4a15-aac5-c53dc0257859.jpg?1783945114"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Aven Fogbringer
 {
     "name": "Aven Fogbringer",
@@ -232,6 +281,60 @@
     ]
 }
 
+// Battle Screech
+{
+    "name": "Battle Screech",
+    "manaCost": "{2}{W}{W}",
+    "typeLine": "Sorcery",
+    "oracleText": "Create two 1/1 white Bird creature tokens with flying.\nFlashback—Tap three untapped white creatures you control. (You may cast this card from your graveyard for its flashback cost. Then exile it.)",
+    "keywords": [
+        "FLASHBACK"
+    ],
+    "keywordAbilities": [
+        {
+            "type": "Flashback",
+            "cost": "",
+            "additionalCost": {
+                "type": "AdditionalAtom",
+                "atom": {
+                    "type": "AtomTapPermanents",
+                    "count": 3,
+                    "filter": "creature white"
+                }
+            }
+        }
+    ],
+    "script": {
+        "spellEffect": {
+            "type": "CreateToken",
+            "count": {
+                "type": "Fixed",
+                "amount": 2
+            },
+            "power": 1,
+            "toughness": 1,
+            "colors": [
+                "WHITE"
+            ],
+            "creatureTypes": [
+                "Bird"
+            ],
+            "keywords": [
+                "FLYING"
+            ]
+        }
+    },
+    "metadata": {
+        "collectorNumber": "3",
+        "rarity": "UNCOMMON",
+        "artist": "Randy Gallegos",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/3/c3c38264-0d79-47d4-bca2-a20a991bbac9.jpg?1783945137"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Border Patrol
 {
     "name": "Border Patrol",
@@ -253,6 +356,56 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Brawn
+{
+    "name": "Brawn",
+    "manaCost": "{3}{G}",
+    "typeLine": "Creature — Incarnation",
+    "oracleText": "Trample\nAs long as this card is in your graveyard and you control a Forest, creatures you control have trample.",
+    "creatureStats": {
+        "power": 3,
+        "toughness": 3
+    },
+    "keywords": [
+        "TRAMPLE"
+    ],
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "ZoneScopedStaticAbility",
+                "ability": {
+                    "type": "ConditionalStaticAbility",
+                    "ability": {
+                        "type": "GrantKeyword",
+                        "keyword": "TRAMPLE",
+                        "filter": {
+                            "baseFilter": "creature ctrl:you"
+                        }
+                    },
+                    "condition": {
+                        "type": "Exists",
+                        "player": "You",
+                        "zone": "Battlefield",
+                        "filter": "land Forest"
+                    }
+                },
+                "activeZones": [
+                    "Graveyard"
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "107",
+        "rarity": "UNCOMMON",
+        "artist": "Matt Cavotta",
+        "imageUri": "https://cards.scryfall.io/normal/front/e/9/e9f4b7fc-8793-43af-ade3-b23846a80457.jpg?1783945114"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 
@@ -413,6 +566,42 @@
     ]
 }
 
+// Commander Eesha
+{
+    "name": "Commander Eesha",
+    "manaCost": "{2}{W}{W}",
+    "typeLine": "Legendary Creature — Bird Soldier",
+    "oracleText": "Flying, protection from creatures",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 4
+    },
+    "keywords": [
+        "FLYING"
+    ],
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantProtectionFromCardType",
+                "cardType": "CREATURE",
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "Self"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "9",
+        "rarity": "RARE",
+        "artist": "Rebecca Guay",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/6/3607f6a9-b8d2-4119-9f70-95dcedc0662d.jpg?1783945137"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Crush of Wurms
 {
     "name": "Crush of Wurms",
@@ -453,6 +642,131 @@
     },
     "colorIdentityOverride": [
         "GREEN"
+    ]
+}
+
+// Cunning Wish
+{
+    "name": "Cunning Wish",
+    "manaCost": "{2}{U}",
+    "typeLine": "Instant",
+    "oracleText": "You may reveal an instant card you own from outside the game and put it into your hand. Exile Cunning Wish.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GatherCards",
+                    "source": {
+                        "type": "FromZone",
+                        "zone": "Sideboard",
+                        "filter": "instant"
+                    },
+                    "storeAs": "wishable"
+                },
+                {
+                    "type": "SelectFromCollection",
+                    "from": "wishable",
+                    "selection": {
+                        "type": "ChooseUpTo",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
+                        }
+                    },
+                    "storeSelected": "wishableFound"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "wishableFound",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Hand"
+                    },
+                    "revealed": true
+                }
+            ]
+        },
+        "selfExileOnResolve": true
+    },
+    "metadata": {
+        "collectorNumber": "37",
+        "rarity": "RARE",
+        "artist": "Jim Nelson",
+        "flavorText": "He wished for knowledge, but not for the will to apply it.",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/a/ca097675-5e82-493d-beab-9fc11efd7492.jpg?1783945130"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
+// Death Wish
+{
+    "name": "Death Wish",
+    "manaCost": "{1}{B}{B}",
+    "typeLine": "Sorcery",
+    "oracleText": "You may put a card you own from outside the game into your hand. You lose half your life, rounded up. Exile Death Wish.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GatherCards",
+                    "source": {
+                        "type": "FromZone",
+                        "zone": "Sideboard"
+                    },
+                    "storeAs": "wishable"
+                },
+                {
+                    "type": "SelectFromCollection",
+                    "from": "wishable",
+                    "selection": {
+                        "type": "ChooseUpTo",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
+                        }
+                    },
+                    "storeSelected": "wishableFound"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "wishableFound",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Hand"
+                    }
+                },
+                {
+                    "type": "LoseLife",
+                    "amount": {
+                        "type": "Divide",
+                        "numerator": {
+                            "type": "LifeTotal",
+                            "player": "You"
+                        },
+                        "denominator": {
+                            "type": "Fixed",
+                            "amount": 2
+                        }
+                    },
+                    "target": "Controller"
+                }
+            ]
+        },
+        "selfExileOnResolve": true
+    },
+    "metadata": {
+        "collectorNumber": "64",
+        "rarity": "RARE",
+        "artist": "Jeff Easley",
+        "flavorText": "He wished for power, but not for the longevity to abuse it.",
+        "imageUri": "https://cards.scryfall.io/normal/front/7/b/7bf134c9-a50d-4eff-a5a8-7cfe6a010080.jpg?1783945123"
+    },
+    "colorIdentityOverride": [
+        "BLACK"
     ]
 }
 
@@ -546,6 +860,56 @@
     },
     "colorIdentityOverride": [
         "RED"
+    ]
+}
+
+// Filth
+{
+    "name": "Filth",
+    "manaCost": "{3}{B}",
+    "typeLine": "Creature — Incarnation",
+    "oracleText": "Swampwalk (This creature can't be blocked as long as defending player controls a Swamp.)\nAs long as this card is in your graveyard and you control a Swamp, creatures you control have swampwalk.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "keywords": [
+        "SWAMPWALK"
+    ],
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "ZoneScopedStaticAbility",
+                "ability": {
+                    "type": "ConditionalStaticAbility",
+                    "ability": {
+                        "type": "GrantKeyword",
+                        "keyword": "SWAMPWALK",
+                        "filter": {
+                            "baseFilter": "creature ctrl:you"
+                        }
+                    },
+                    "condition": {
+                        "type": "Exists",
+                        "player": "You",
+                        "zone": "Battlefield",
+                        "filter": "land Swamp"
+                    }
+                },
+                "activeZones": [
+                    "Graveyard"
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "66",
+        "rarity": "UNCOMMON",
+        "artist": "Thomas M. Baxa",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/7/37de06dc-c0c1-4edb-9732-2d16dbabfb31.jpg?1783945122"
+    },
+    "colorIdentityOverride": [
+        "BLACK"
     ]
 }
 
@@ -770,6 +1134,62 @@
     },
     "colorIdentityOverride": [
         "GREEN"
+    ]
+}
+
+// Golden Wish
+{
+    "name": "Golden Wish",
+    "manaCost": "{3}{W}{W}",
+    "typeLine": "Sorcery",
+    "oracleText": "You may reveal an artifact or enchantment card you own from outside the game and put it into your hand. Exile Golden Wish.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GatherCards",
+                    "source": {
+                        "type": "FromZone",
+                        "zone": "Sideboard",
+                        "filter": "artifact|enchantment"
+                    },
+                    "storeAs": "wishable"
+                },
+                {
+                    "type": "SelectFromCollection",
+                    "from": "wishable",
+                    "selection": {
+                        "type": "ChooseUpTo",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
+                        }
+                    },
+                    "storeSelected": "wishableFound"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "wishableFound",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Hand"
+                    },
+                    "revealed": true
+                }
+            ]
+        },
+        "selfExileOnResolve": true
+    },
+    "metadata": {
+        "collectorNumber": "12",
+        "rarity": "RARE",
+        "artist": "Alan Pollack",
+        "flavorText": "She wished for nobility, but not for a nation to honor it.",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/c/dc409ded-41f3-4f14-8199-72a9fe98bac0.jpg?1783945136"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
     ]
 }
 
@@ -1400,6 +1820,62 @@
     ]
 }
 
+// Living Wish
+{
+    "name": "Living Wish",
+    "manaCost": "{1}{G}",
+    "typeLine": "Sorcery",
+    "oracleText": "You may reveal a creature or land card you own from outside the game and put it into your hand. Exile Living Wish.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GatherCards",
+                    "source": {
+                        "type": "FromZone",
+                        "zone": "Sideboard",
+                        "filter": "creature|land"
+                    },
+                    "storeAs": "wishable"
+                },
+                {
+                    "type": "SelectFromCollection",
+                    "from": "wishable",
+                    "selection": {
+                        "type": "ChooseUpTo",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
+                        }
+                    },
+                    "storeSelected": "wishableFound"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "wishableFound",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Hand"
+                    },
+                    "revealed": true
+                }
+            ]
+        },
+        "selfExileOnResolve": true
+    },
+    "metadata": {
+        "collectorNumber": "124",
+        "rarity": "RARE",
+        "artist": "Eric Peterson",
+        "flavorText": "He wished for growth, but not for a way to control it.",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/4/2478a8d2-ca44-4c42-8d75-dd9cb1b59f61.jpg?1783945110"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Mental Note
 {
     "name": "Mental Note",
@@ -1496,6 +1972,44 @@
     ]
 }
 
+// Mirror Wall
+{
+    "name": "Mirror Wall",
+    "manaCost": "{3}{U}",
+    "typeLine": "Creature — Wall",
+    "oracleText": "Defender (This creature can't attack.)\n{W}: This creature can attack this turn as though it didn't have defender.",
+    "creatureStats": {
+        "power": 3,
+        "toughness": 4
+    },
+    "keywords": [
+        "DEFENDER"
+    ],
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Mirror Wall:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{W}"
+                    }
+                },
+                "effect": "CanAttackDespiteDefenderThisTurn"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "47",
+        "artist": "Mark Brill",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/0/d0e52b73-ebdf-4339-8780-84327a59ca57.jpg?1783945127"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Nomad Mythmaker
 {
     "name": "Nomad Mythmaker",
@@ -1551,6 +2065,40 @@
         "artist": "Eric Peterson",
         "flavorText": "Nomads weave tales thicker than tapestries.",
         "imageUri": "https://cards.scryfall.io/normal/front/9/a/9a5694fe-57d2-4359-857a-63213d986747.jpg"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
+// Phantom Flock
+{
+    "name": "Phantom Flock",
+    "manaCost": "{3}{W}{W}",
+    "typeLine": "Creature — Bird Soldier Spirit",
+    "oracleText": "Flying\nThis creature enters with three +1/+1 counters on it.\nIf damage would be dealt to this creature, prevent that damage. Remove a +1/+1 counter from this creature.",
+    "creatureStats": {
+        "power": 0,
+        "toughness": 0
+    },
+    "keywords": [
+        "FLYING"
+    ],
+    "script": {
+        "replacementEffects": [
+            {
+                "type": "EntersWithCounters",
+                "count": 3,
+                "selfOnly": true
+            },
+            "PreventDamageByRemovingCounter"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "16",
+        "rarity": "UNCOMMON",
+        "artist": "David Martin",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/1/617d4246-c827-4742-ab6a-c5170c12cb87.jpg?1783945135"
     },
     "colorIdentityOverride": [
         "WHITE"
@@ -2064,6 +2612,94 @@
     ]
 }
 
+// Treacherous Werewolf
+{
+    "name": "Treacherous Werewolf",
+    "manaCost": "{2}{B}",
+    "typeLine": "Creature — Werewolf Minion",
+    "oracleText": "Threshold — As long as there are seven or more cards in your graveyard, this creature gets +2/+2 and has \"When this creature dies, you lose 4 life.\"",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "ConditionalStaticAbility",
+                "ability": {
+                    "type": "ModifyStats",
+                    "powerBonus": 2,
+                    "toughnessBonus": 2,
+                    "filter": {
+                        "baseFilter": "permanent",
+                        "scope": "Self"
+                    }
+                },
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "Count",
+                        "player": "You",
+                        "zone": "Graveyard"
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 7
+                    }
+                }
+            },
+            {
+                "type": "ConditionalStaticAbility",
+                "ability": {
+                    "type": "GrantTriggeredAbility",
+                    "ability": {
+                        "id": "Treacherous Werewolf:1",
+                        "trigger": {
+                            "type": "ZoneChangeEvent",
+                            "from": "Battlefield",
+                            "to": "Graveyard"
+                        },
+                        "effect": {
+                            "type": "LoseLife",
+                            "amount": {
+                                "type": "Fixed",
+                                "amount": 4
+                            },
+                            "target": "Controller"
+                        }
+                    },
+                    "filter": {
+                        "baseFilter": "permanent",
+                        "scope": "Self"
+                    }
+                },
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "Count",
+                        "player": "You",
+                        "zone": "Graveyard"
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 7
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "76",
+        "artist": "Mark Tedin",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/9/c9647726-302b-4fc4-91d7-2aa0bba0b653.jpg?1783945121"
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
+}
+
 // Tunneler Wurm
 {
     "name": "Tunneler Wurm",
@@ -2149,6 +2785,56 @@
     ]
 }
 
+// Valor
+{
+    "name": "Valor",
+    "manaCost": "{3}{W}",
+    "typeLine": "Creature — Incarnation",
+    "oracleText": "First strike\nAs long as this card is in your graveyard and you control a Plains, creatures you control have first strike.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "keywords": [
+        "FIRST_STRIKE"
+    ],
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "ZoneScopedStaticAbility",
+                "ability": {
+                    "type": "ConditionalStaticAbility",
+                    "ability": {
+                        "type": "GrantKeyword",
+                        "keyword": "FIRST_STRIKE",
+                        "filter": {
+                            "baseFilter": "creature ctrl:you"
+                        }
+                    },
+                    "condition": {
+                        "type": "Exists",
+                        "player": "You",
+                        "zone": "Battlefield",
+                        "filter": "land Plains"
+                    }
+                },
+                "activeZones": [
+                    "Graveyard"
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "32",
+        "rarity": "UNCOMMON",
+        "artist": "Kev Walker",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/8/58095f6b-d937-4871-b3af-5c6a1d9c04b3.jpg?1783945131"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Venomous Vines
 {
     "name": "Venomous Vines",
@@ -2183,6 +2869,120 @@
     },
     "colorIdentityOverride": [
         "GREEN"
+    ]
+}
+
+// Vigilant Sentry
+{
+    "name": "Vigilant Sentry",
+    "manaCost": "{1}{W}{W}",
+    "typeLine": "Creature — Human Nomad",
+    "oracleText": "Threshold — As long as there are seven or more cards in your graveyard, this creature gets +1/+1 and has \"{T}: Target attacking or blocking creature gets +3/+3 until end of turn.\"",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "ConditionalStaticAbility",
+                "ability": {
+                    "type": "ModifyStats",
+                    "powerBonus": 1,
+                    "toughnessBonus": 1,
+                    "filter": {
+                        "baseFilter": "permanent",
+                        "scope": "Self"
+                    }
+                },
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "Count",
+                        "player": "You",
+                        "zone": "Graveyard"
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 7
+                    }
+                }
+            },
+            {
+                "type": "ConditionalStaticAbility",
+                "ability": {
+                    "type": "GrantActivatedAbility",
+                    "ability": {
+                        "id": "Vigilant Sentry:1",
+                        "cost": "CostTap",
+                        "effect": {
+                            "type": "ModifyStats",
+                            "powerModifier": {
+                                "type": "Fixed",
+                                "amount": 3
+                            },
+                            "toughnessModifier": {
+                                "type": "Fixed",
+                                "amount": 3
+                            },
+                            "target": {
+                                "type": "BoundVariable",
+                                "name": "t0"
+                            }
+                        },
+                        "targetRequirements": [
+                            {
+                                "type": "TargetObject",
+                                "filter": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature"
+                                        ],
+                                        "statePredicates": [
+                                            {
+                                                "type": "StateOr",
+                                                "predicates": [
+                                                    "IsAttacking",
+                                                    "IsBlocking"
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                },
+                                "id": "t0"
+                            }
+                        ],
+                        "descriptionOverride": "{T}: Target attacking or blocking creature gets +3/+3 until end of turn."
+                    },
+                    "filter": {
+                        "baseFilter": "permanent",
+                        "scope": "Self"
+                    }
+                },
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "Count",
+                        "player": "You",
+                        "zone": "Graveyard"
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 7
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "33",
+        "artist": "Eric Peterson",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/3/c3790282-ea04-4600-8912-dac541ffd081.jpg?1783945130"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
     ]
 }
 

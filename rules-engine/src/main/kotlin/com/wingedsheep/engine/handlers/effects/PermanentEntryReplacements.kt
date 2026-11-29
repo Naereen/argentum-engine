@@ -683,11 +683,11 @@ object PermanentEntryReplacements {
     ): EntersChoicePrompt? {
         // Drawn on entry, not asked (see EntersWithReplacements.applyFromDefinition).
         if (choice.atRandom) return null
-        val chooserId = when (choice.chooser) {
-            Player.AnOpponent -> com.wingedsheep.engine.otaria.OtariaRange
-                .opponentsInReach(state, controllerId).firstOrNull() ?: controllerId
-            else -> controllerId
-        }
+        // val chooserId = when (choice.chooser) {
+        //     Player.AnOpponent -> com.wingedsheep.engine.otaria.OtariaRange
+        //         .opponentsInReach(state, controllerId).firstOrNull() ?: controllerId
+        //     else -> controllerId
+        // }
         val name = cardComponent.name
         val chooserId = entersChoiceChooser(state, controllerId, choice, recordedOpponent) ?: run {
             // "An opponent of your choice" with several opponents: the controller picks one first.
