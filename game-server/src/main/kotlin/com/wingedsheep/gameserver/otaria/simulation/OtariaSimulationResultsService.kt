@@ -28,6 +28,7 @@ data class OtariaSimulationMatchSummary(
     val totalActions: Int,
     val reason: String,
     val failureType: String?,
+    val totalResourceChanges: Int = 0,
 )
 
 class OtariaSimulationResultsService(
@@ -117,6 +118,13 @@ class OtariaSimulationResultsService(
                 totalActions = log.outcome.totalActions,
                 reason = log.outcome.reason,
                 failureType = log.failure?.type,
+                totalResourceChanges = log.turns.sumOf { turn ->
+                    turn.steps.sumOf { step ->
+                        step.changes.count { change ->
+                            change.before != change.after
+                        }
+                    }
+                },
             )
         }
     }

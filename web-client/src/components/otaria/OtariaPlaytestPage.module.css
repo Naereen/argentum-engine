@@ -49,6 +49,13 @@
 .simulationStats span { color: #bbc3d2; font-size: 13px; }
 .batchTiming { display: flex; flex-wrap: wrap; gap: 8px 18px; min-height: 34px; align-items: center; color: #bbc3d2; border-top: 1px solid #303646; padding-top: 10px; font-size: 13px; }
 .batchTiming strong { color: #e3bd78; }
+.visualizations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.chartCard { min-width: 0; border: 1px solid #303646; border-radius: 8px; background: #111620; padding: 12px; }
+.chartHeading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.chartHeading h3 { margin: 0; font-size: 16px; }
+.chartHeading button { border: 1px solid #424856; border-radius: 7px; background: #171c27; color: #f0d7a8; padding: 7px 9px; cursor: pointer; }
+.chart { min-width: 0; height: 220px; }
+.chartEmpty { min-height: 220px; display: grid; place-items: center; color: #bbc3d2; }
 .matchBrowser { display: grid; grid-template-columns: minmax(220px, .34fr) minmax(0, 1fr); gap: 14px; min-height: 280px; }
 .matchList { min-width: 0; border-right: 1px solid #303646; padding-right: 14px; }
 .matchList h3 { margin: 0 0 10px; }
@@ -98,6 +105,7 @@
 .resourceChanges span { color: #a9c9b9; font-size: 12px; }
 @media (max-width: 760px) {
   .layout { grid-template-columns: 1fr; }
+  .visualizations { grid-template-columns: 1fr; }
   .deck { grid-template-columns: 1fr; }
   .choice { padding: 10px; }
   .players li { grid-template-columns: auto minmax(0, 1fr); }

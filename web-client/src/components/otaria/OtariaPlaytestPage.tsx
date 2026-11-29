@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import {
+  Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts'
 import { DevPage } from '@/components/admin/DevPage'
 import { pageStyles } from '@/components/ui/PageShell'
 import type { ScenarioCreateResponse } from '@/components/scenario/types'
@@ -57,6 +61,7 @@ interface OtariaSimulationMatchSummary {
   totalActions: number
   reason: string
   failureType: string | null
+  totalResourceChanges: number
 }
 
 interface OtariaSimulationBatch {
@@ -73,6 +78,11 @@ interface OtariaSimulationBatch {
     failedMatches: number
     truncatedMatches: number
     botVictoryRate: number
+    outcomesByReason: Record<string, number>
+    decisionsByType: Record<string, number>
+    deathsByCategory: Record<string, number>
+    actionsByType: Record<string, number>
+    resourceChangesByField: Record<string, number>
   } | null
 }
 
@@ -204,6 +214,41 @@ function formatSimulationDuration(seconds: number | null): string {
   return `${remainingSeconds}s`
 }
 
+function exportChart(container: HTMLDivElement | null, filename: string) {
+  const svg = container?.querySelector('svg')
+  if (!svg) return
+  const serialized = new XMLSerializer().serializeToString(svg)
+  const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const image = new Image()
+  image.onload = () => {
+    const canvas = document.createElement('canvas')
+    const scale = 2
+    canvas.width = svg.viewBox.baseVal.width * scale || svg.clientWidth * scale
+    canvas.height = svg.viewBox.baseVal.height * scale || svg.clientHeight * scale
+    const context = canvas.getContext('2d')
+    if (!context) {
+      URL.revokeObjectURL(url)
+      return
+    }
+    context.scale(scale, scale)
+    context.fillStyle = '#111620'
+    context.fillRect(0, 0, canvas.width / scale, canvas.height / scale)
+    context.drawImage(image, 0, 0)
+    URL.revokeObjectURL(url)
+    canvas.toBlob((png) => {
+      if (!png) return
+      const downloadUrl = URL.createObjectURL(png)
+      const anchor = document.createElement('a')
+      anchor.href = downloadUrl
+      anchor.download = filename
+      anchor.click()
+      URL.revokeObjectURL(downloadUrl)
+    }, 'image/png')
+  }
+  image.src = url
+}
+
 export function OtariaSimulationResults() {
   const { t } = useTranslation()
   const [available, setAvailable] = useState<boolean | null>(null)
@@ -275,6 +320,35 @@ export function OtariaSimulationResults() {
   }
 
   const batch = batches.find((candidate) => candidate.batchId === selectedBatch)
+  const turnsChartRef = useRef<HTMLDivElement>(null)
+  const deathsChartRef = useRef<HTMLDivElement>(null)
+  const resourcesChartRef = useRef<HTMLDivElement>(null)
+  const actionsChartRef = useRef<HTMLDivElement>(null)
+  const turnHistogram = useMemo(() => {
+    if (matches.length === 0) return []
+    const size = 10
+    const buckets = new Map<string, number>()
+    matches.forEach((match) => {
+      const start = Math.floor(match.totalTurns / size) * size
+      const label = `${start}-${start + size - 1}`
+      buckets.set(label, (buckets.get(label) ?? 0) + 1)
+    })
+    return [...buckets.entries()]
+      .map(([range, count]) => ({ range, count }))
+      .sort((left, right) => Number.parseInt(left.range, 10) - Number.parseInt(right.range, 10))
+  }, [matches])
+  const deathData = useMemo(() => Object.entries(batch?.summary?.deathsByCategory ?? {})
+    .map(([name, count]) => ({ name: name.replaceAll('_', ' ').toLowerCase(), count }))
+    .sort((left, right) => right.count - left.count), [batch])
+  const actionData = useMemo(() => Object.entries(batch?.summary?.actionsByType ?? {})
+    .map(([name, count]) => ({ name: name.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase()), count }))
+    .sort((left, right) => right.count - left.count)
+    .slice(0, 12), [batch])
+  const resourceChanges = useMemo(() => matches.map((match, index) => ({
+    match: index + 1,
+    changes: match.totalResourceChanges ?? 0,
+  })), [matches])
+  const chartColors = ['#e3bd78', '#3987e5', '#199e70', '#e66767', '#9b79d0', '#d8a657']
   return (
     <section className={`${pageStyles.panel} ${styles.simulations}`} aria-labelledby="otaria-simulations">
       <div className={styles.simulationHeading}>
@@ -306,6 +380,86 @@ export function OtariaSimulationResults() {
         <span><strong>{t('otaria.startedAt')}</strong> {formatSimulationTime(batch.startedAt)}</span>
         <span><strong>{t('otaria.finishedAt')}</strong> {formatSimulationTime(batch.finishedAt)}</span>
         <span><strong>{t('otaria.duration')}</strong> {formatSimulationDuration(batch.durationSeconds)}</span>
+      </div>}
+      {batch && matches.length > 0 && <div className={styles.visualizations}>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
+            <h3>{t('otaria.turnHistogram')}</h3>
+            <button type="button" onClick={() => exportChart(turnsChartRef.current, 'otaria-turns.png')}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div className={styles.chart} ref={turnsChartRef}>
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={turnHistogram} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
+                <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
+                <XAxis dataKey="range" stroke="#bbc3d2" />
+                <YAxis allowDecimals={false} stroke="#bbc3d2" />
+                <Tooltip />
+                <Bar dataKey="count" name={t('otaria.matchesLegend')} fill="#e3bd78" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
+            <h3>{t('otaria.deathReasons')}</h3>
+            <button type="button" onClick={() => exportChart(deathsChartRef.current, 'otaria-deaths.png')}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div className={styles.chart} ref={deathsChartRef}>
+            {deathData.length > 0 ? <ResponsiveContainer width="100%" height={220}>
+              <PieChart>
+                <Pie data={deathData} dataKey="count" nameKey="name" cx="50%" cy="50%" outerRadius={78} label>
+                  {deathData.map((entry, index) =>
+                    <Cell key={entry.name} fill={chartColors[index % chartColors.length] ?? '#e3bd78'} />,
+                  )}
+                </Pie>
+                <Tooltip />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noDeathReasons')}</p>}
+          </div>
+        </article>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
+            <h3>{t('otaria.resourceChangesByMatch')}</h3>
+            <button type="button" onClick={() => exportChart(resourcesChartRef.current, 'otaria-resource-changes.png')}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div className={styles.chart} ref={resourcesChartRef}>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={resourceChanges} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
+                <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
+                <XAxis dataKey="match" stroke="#bbc3d2" />
+                <YAxis allowDecimals={false} stroke="#bbc3d2" />
+                <Tooltip />
+                <Line type="monotone" dataKey="changes" name={t('otaria.resourceChanges')} stroke="#3987e5" strokeWidth={2} dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
+            <h3>{t('otaria.actionDistribution')}</h3>
+            <button type="button" onClick={() => exportChart(actionsChartRef.current, 'otaria-actions.png')}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div className={styles.chart} ref={actionsChartRef}>
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={actionData} layout="vertical" margin={{ top: 8, right: 18, bottom: 8, left: 70 }}>
+                <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
+                <XAxis type="number" allowDecimals={false} stroke="#bbc3d2" />
+                <YAxis type="category" dataKey="name" width={120} stroke="#bbc3d2" />
+                <Tooltip />
+                <Bar dataKey="count" name={t('otaria.actions')} fill="#199e70" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
       </div>}
       {matches.length > 0 && <div className={styles.matchBrowser}>
         <div className={styles.matchList}>

@@ -59,6 +59,9 @@ data class OtariaBatchSummary(
     val winsByBot: Map<String, Int>,
     val outcomesByReason: Map<String, Int>,
     val decisionsByType: Map<String, Int>,
+    val deathsByCategory: Map<String, Int> = emptyMap(),
+    val actionsByType: Map<String, Int> = emptyMap(),
+    val resourceChangesByField: Map<String, Int> = emptyMap(),
     val allMatches: OtariaStatisticalCohort,
     val victoriousMatches: OtariaStatisticalCohort,
     val startedAt: String? = null,
@@ -97,6 +100,9 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     private val wins = sortedMapOf<String, Int>()
     private val reasons = sortedMapOf<String, Int>()
     private val decisions = sortedMapOf<String, Int>()
+    private val deaths = sortedMapOf<String, Int>()
+    private val actions = sortedMapOf<String, Int>()
+    private val resourceChanges = sortedMapOf<String, Int>()
     private var draws = 0
     private var otherCompleted = 0
 
@@ -128,7 +134,28 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
         log.turns.forEach { turn ->
             turn.steps.forEach { step ->
                 step.decisions.forEach { decisions[it.type] = (decisions[it.type] ?: 0) + 1 }
+                val actionName = step.action::class.simpleName ?: step.action.javaClass.simpleName
+                actions[actionName] = (actions[actionName] ?: 0) + 1
+                step.changes.forEach { change ->
+                    if (change.before.librarySize != change.after.librarySize) resourceChanges["library"] =
+                        (resourceChanges["library"] ?: 0) + 1
+                    if (change.before.handSize != change.after.handSize) resourceChanges["hand"] =
+                        (resourceChanges["hand"] ?: 0) + 1
+                    if (change.before.reserveCount != change.after.reserveCount) resourceChanges["reserve"] =
+                        (resourceChanges["reserve"] ?: 0) + 1
+                    if (change.before.life != change.after.life) resourceChanges["life"] =
+                        (resourceChanges["life"] ?: 0) + 1
+                    if (change.before.position != change.after.position) resourceChanges["position"] =
+                        (resourceChanges["position"] ?: 0) + 1
+                    if (change.before.treasureTokens != change.after.treasureTokens) resourceChanges["treasure"] =
+                        (resourceChanges["treasure"] ?: 0) + 1
+                    if (change.before.active != change.after.active) resourceChanges["active"] =
+                        (resourceChanges["active"] ?: 0) + 1
+                }
             }
+        }
+        log.deaths.forEach { death ->
+            deaths[death.category.name] = (deaths[death.category.name] ?: 0) + 1
         }
     }
 
@@ -146,6 +173,8 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             failedMatches = statuses["FAILED"] ?: 0, truncatedMatches = statuses["TRUNCATED"] ?: 0,
             botVictoryRate = if (matches == 0) 0.0 else victories.toDouble() / matches,
             winsByBot = wins.toMap(), outcomesByReason = reasons.toMap(), decisionsByType = decisions.toMap(),
+            deathsByCategory = deaths.toMap(), actionsByType = actions.toMap(),
+            resourceChangesByField = resourceChanges.toMap(),
             allMatches = all.summarize(), victoriousMatches = victorious.summarize(),
             startedAt = startedAt, finishedAt = finishedAt, durationSeconds = durationSeconds,
         )
