@@ -46,6 +46,7 @@ Abomination
 Abomination of Gudul
 Abomination of Llanowar
 Abomination, Terrifying Titan
+Aboshan, Cephalid Emperor
 Abrade
 Abraded Bluffs
 Abrupt Decay
@@ -522,6 +523,7 @@ Amalia Benavides Aguirre
 Amaranthine Wall
 Amass the Components
 Amazing Acrobatics
+Ambassador Laquatus
 Ambassador Oak
 Ambition's Cost
 Ambitious Aetherborn
@@ -740,6 +742,7 @@ Anticausal Vestige
 Anticipate
 Anticognition
 Antiquities on the Loose
+Anurid Barkripper
 Anurid Murkdiver
 Anvilwrought Raptor
 Anzrag's Rampage
@@ -1273,6 +1276,7 @@ Aven Trooper
 Aven Warhawk
 Aven Wind Guide
 Aven Wind Mage
+Aven Windreader	intent: Pipeline(TopOfLibrary→?); polarity: Pipeline(TopOfLibrary→?)
 Aven of Enduring Hope
 Avenger of Zendikar
 Avenger of the Fallen
@@ -1571,6 +1575,7 @@ Battle Mastery
 Battle Menu
 Battle Plan
 Battle Rampart
+Battle Screech
 Battle Sliver
 Battle Squadron
 Battle at the Bridge
@@ -1694,6 +1699,7 @@ Bellows Lizard
 Belltoll Dragon
 Belltower Sphinx
 Beloved Beggar
+Beloved Chaplain
 Beloved Princess
 Beluna Grandsquall
 Beluna's Gatekeeper
@@ -2416,6 +2422,7 @@ Brave the Wilds
 Brave-Kin Duo
 Brawl-Bash Ogre
 Brawler's Plate
+Brawn
 Brazen Blademaster
 Brazen Bluff	intent: GatedEffect; polarity: GatedEffect
 Brazen Borrower
@@ -2700,6 +2707,7 @@ Cabal Executioner
 Cabal Initiate
 Cabal Interrogator
 Cabal Paladin
+Cabal Patriarch
 Cabal Ritual
 Cabal Slaver
 Cabal Stronghold
@@ -3061,6 +3069,7 @@ Centaur Veteran
 Centaur's Herald
 Center Soul
 Central Elevator // Promising Stairs
+Cephalid Aristocrat
 Cephalid Broker
 Cephalid Coliseum
 Cephalid Inkmage
@@ -3649,6 +3658,7 @@ Command the Dreadhorde
 Command the Stage
 Command the Storm
 Commandeer
+Commander Eesha
 Commander Greven il-Vec
 Commander Raffi Musiker
 Commander Sofia Daguerre
@@ -4188,6 +4198,7 @@ Cunning Maneuver
 Cunning Nightbonder
 Cunning Strike
 Cunning Survivor
+Cunning Wish
 Cuombajj Witches
 Curate
 Curator of Destinies
@@ -4553,6 +4564,7 @@ Death Match
 Death Pulse
 Death Ward
 Death Wind
+Death Wish
 Death in the Family
 Death or Glory
 Death to Our Enemies
@@ -5410,6 +5422,7 @@ Dreamstealer
 Dreamstone Hedron
 Dreamtail Heron
 Dreamtide Whale
+Dreamwinder	intent: SetLandTypeEffect; polarity: SetLandTypeEffect
 Dredge
 Dredger's Insight
 Dredging Claw
@@ -5491,6 +5504,7 @@ Druid of Horns
 Druid of the Anima
 Druid of the Cowl
 Druid of the Spade
+Druid's Call	polarity: Aura>CreateTokenEffect
 Druid's Deliverance
 Druid's Familiar
 Druids' Repository
@@ -6454,6 +6468,7 @@ Fabrication Foundry
 Fabrication Module
 Face Yourself
 Face of Fear
+Faceless Butcher
 Faceless Haven
 Faces of the Past
 Facet Reader
@@ -6853,6 +6868,7 @@ Filigree Familiar
 Filigree Sages
 Fill with Fright
 Filter Out
+Filth
 Fin Fang Foom
 Final Death
 Final Flare
@@ -8252,6 +8268,7 @@ Golden Egg
 Golden Guardian
 Golden Hind
 Golden Ratio
+Golden Wish
 Golden-Scale Aeronaut
 Golden-Tail Disciple
 Golden-Tail Trainer
@@ -9573,6 +9590,7 @@ Hypnotic Grifter
 Hypnotic Siren
 Hypnotic Specter
 Hypnotic Sprite
+Hypnox	intent: Pipeline(FromLinkedExile→hand)
 Hypochondria
 Hypothesizzle
 Hyrax Tower Scout
@@ -11420,6 +11438,7 @@ Lion Heart
 Lion Sash
 Lion Umbra
 Lionheart Glimmer
+Liquify
 Liquimetal Coating	intent: AddCardTypeEffect; polarity: AddCardTypeEffect; timing: AddCardTypeEffect
 Liquimetal Torque	intent: AddCardTypeEffect; polarity: AddCardTypeEffect; timing: AddCardTypeEffect
 Lita, Little Orphan Amphibian
@@ -11458,6 +11477,7 @@ Living Tempest
 Living Totem
 Living Twister
 Living Wall
+Living Wish
 Livonya Silone
 Lizard Blades
 Lizard Warrior
@@ -11477,6 +11497,7 @@ Llanowar Tribe
 Llanowar Vanguard
 Llanowar Visionary
 Llanowar Wastes
+Llawan, Cephalid Empress
 Lluwen, Exchange Student
 Lluwen, Imperfect Naturalist
 Lo and Li, Twin Tutors
@@ -11823,6 +11844,7 @@ Majestic Auricorn
 Majestic Heliopterus
 Majestic Metamorphosis	timing: BecomeCreatureEffect
 Majestic Myriarch
+Major Teroh
 Make Disappear
 Make It So
 Make Mischief
@@ -12488,6 +12510,7 @@ Miracle Worker
 Miraculous Recovery
 Mirage Mesa
 Mirage Mirror
+Mirari
 Mirari's Wake
 Mire Blight
 Mire Boa
@@ -12525,6 +12548,7 @@ Mirror Room // Fractured Realm
 Mirror Shield
 Mirror Universe
 Mirror Universe Intrusion
+Mirror Wall
 Mirror of Galadriel
 Mirror-Mad Phantasm
 Mirror-Shield Hoplite
@@ -12997,6 +13021,7 @@ Mystic Skull
 Mystic Skyfish
 Mystic Snake
 Mystic Subdual
+Mystic Zealot
 Mystic of the Hidden Way
 Mystical Dispute
 Mystical Teachings
@@ -13051,6 +13076,7 @@ Nantuko Cultivator
 Nantuko Disciple
 Nantuko Elder
 Nantuko Husk
+Nantuko Mentor
 Nantuko Shade
 Nantuko Vigilante
 Naomi, Pillar of Order
@@ -14270,6 +14296,7 @@ Phantasmal Shieldback
 Phantasmal Terrain	polarity: Aura>SetEnchantedLandTypeFromChosen
 Phantatog
 Phantom Carriage
+Phantom Flock
 Phantom General
 Phantom Interference
 Phantom Monster
@@ -14587,7 +14614,11 @@ Portcullis Vine
 Portent Tracker	intent: AddCountersEffect; intent: RemoveCountersEffect; polarity: AddCountersEffect; polarity: RemoveCountersEffect
 Portent of Betrayal
 Portent of Calamity
+Possessed Aven
+Possessed Barbarian
+Possessed Centaur
 Possessed Goat	intent: AddColorEffect; intent: AddCreatureTypeEffect
+Possessed Nomad
 Possessed Skaab
 Possession Engine
 Possibility Storm
@@ -15460,6 +15491,7 @@ Rebellion of the Flamekin
 Rebellious Captives
 Rebellious Strike
 Rebirth	intent: ForEach>Pipeline(TopOfLibrary→ante)
+Reborn Hero
 Rebuild the City
 Rebuke
 Recall
@@ -15683,6 +15715,7 @@ Repel the Abominable
 Repel the Darkness
 Repel the Vile
 Repentant Blacksmith
+Repentant Vampire
 Replicating Ring
 Replication Specialist
 Replicator
@@ -15723,6 +15756,7 @@ Reshape
 Reshape the Earth
 Resilient Khenra
 Resilient Roadrunner	combat: GrantCantBeBlockedExceptByEffect; intent: GrantCantBeBlockedExceptByEffect; timing: GrantCantBeBlockedExceptByEffect
+Resilient Wanderer
 Resistance Is Futile
 Resistance Reunited
 Resistance Skywarden
@@ -17196,6 +17230,7 @@ Setessan Starbreaker
 Setessan Tactics
 Setessan Training
 Sethron, Hurloon General
+Seton's Scout
 Settle Beyond Reality
 Settle the Score
 Settle the Wreckage	polarity: Pipeline(BattlefieldMatching|library→battlefield|exile)
@@ -17345,6 +17380,7 @@ Shell of the Last Kappa	intent: ExileTargetSpellEffect
 Shelldock Isle	intent: Pipeline(TopOfLibrary→exile|library)
 Shelob's Ambush
 Shelob, Child of Ungoliant
+Shelter
 Sheltered Aerie
 Sheltered Thicket
 Sheltered by Ghosts
@@ -18202,6 +18238,7 @@ Soul Partition	intent: ExileAndGrantOwnerPlayPermissionEffect; polarity: ExileAn
 Soul Ransom
 Soul Read
 Soul Salvage
+Soul Scourge
 Soul Sear
 Soul Search
 Soul Seizer
@@ -18491,6 +18528,7 @@ Spiritcall Enthusiast
 Spirited Companion
 Spiritual Guardian
 Spiritual Sanctuary
+Spiritualize	timing: GrantTriggeredAbilityEffect
 Spit Flame
 Spite // Malice
 Spite of Mogis
@@ -18564,6 +18602,7 @@ Spring-Leaf Avenger
 Spring-Loaded Sawblades
 Springbloom Druid
 Springheart Nantuko
+Springing Tiger
 Springjack Knight
 Springjaw Trap
 Springleaf Drum
@@ -20241,6 +20280,7 @@ Thought Distortion
 Thought Erasure
 Thought Harvester
 Thought Monitor
+Thought Nibbler
 Thought Prison
 Thought Scour
 Thought Shucker
@@ -20462,6 +20502,7 @@ Time Ebb
 Time Elemental
 Time Sieve
 Time Stop
+Time Stretch	polarity: TakeExtraTurnEffect
 Time Vault
 Time Walk
 Time Warp	polarity: TakeExtraTurnEffect
@@ -20772,6 +20813,7 @@ Traxos, Scourge of Kroog
 Treacherous Blessing
 Treacherous Greed
 Treacherous Pit-Dweller
+Treacherous Werewolf
 Tread Upon
 Treason of Isengard
 Treasure Chest
@@ -21420,6 +21462,7 @@ Valley Mightcaller
 Valley Questcaller
 Valley Rally
 Valley Rotcaller
+Valor
 Valor Singer
 Valor in Akros
 Valor of the Worthy
@@ -21672,6 +21715,7 @@ View from Above	timing: GrantKeywordEffect
 Vigilance
 Vigilant Baloth
 Vigilant Drake
+Vigilant Sentry
 Vigilante Justice
 Vigor
 Vigor Mortis
@@ -22352,6 +22396,7 @@ Well-Worn Spatula
 Wellgabber Apothecary
 Wellspring	polarity: Aura>GainControlEffect; polarity: Aura>TapUntapEffect
 Wellwisher
+Werebear
 Werefox Bodyguard
 Werewolf Pack Leader
 Wesley Crusher, Starfleet Cadet
