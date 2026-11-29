@@ -99,6 +99,14 @@ data class SpellPaymentContext(
      */
     val isFromGraveyard: Boolean = false,
     /**
+     * True when the spell is being cast from **any** player's graveyard — the caster's own or an
+     * opponent's. Read by [ManaRestriction.CastFromGraveyardOnly] with `anyGraveyard` ("from a
+     * graveyard"), which also accepts [isFromGraveyard] alone: the own-graveyard cast paths
+     * (flashback, disturb, harmonize) set only that flag. Independent of it rather than defaulted
+     * from it, because `copy(isFromGraveyard = …)` would not carry a derived default along.
+     */
+    val isFromAnyGraveyard: Boolean = false,
+    /**
      * True when the spell is being cast for its disturb alternative cost (CR 702.146a). Read by
      * [ManaRestriction.DisturbCostOnly].
      */
@@ -109,6 +117,13 @@ data class SpellPaymentContext(
      * "spend this mana only to turn permanents face up" (Overgrown Zealot, Creeping Peeper).
      */
     val isTurnFaceUpAction: Boolean = false,
+    /**
+     * For a turn-face-up payment, the mechanic whose turn-up procedure is being paid for
+     * ([com.wingedsheep.engine.state.components.identity.TurnUpProcedure.mechanic]) — `MORPH` is
+     * "pay a morph cost". Read by [ManaRestriction.TurnPermanentsFaceUpOnly.procedures]; `null`
+     * outside a turn-up, so a narrowed restriction refuses any other payment.
+     */
+    val turnFaceUpProcedure: com.wingedsheep.sdk.scripting.effects.FaceDownMode? = null,
     /**
      * True when the payment is for the unlock-a-door special action (CR 709.5e). Lets
      * [ManaRestriction.UnlockDoorOnly] recognize "spend this mana only to ... unlock a door"
@@ -183,6 +198,14 @@ data class SpellPaymentContext(
     }
 
     companion object {
+        /**
+         * The payment context for the turn-face-up special action (CR 116.2b), carrying which
+         * [procedure] is being paid for so restrictions narrowed to "a morph cost" or "a mana cost
+         * to turn a manifested creature face up" (Qarsi Deceiver) can tell the routes apart.
+         */
+        fun turnFaceUp(procedure: com.wingedsheep.sdk.scripting.effects.FaceDownMode): SpellPaymentContext =
+            SpellPaymentContext(isTurnFaceUpAction = true, turnFaceUpProcedure = procedure)
+
         /**
          * The payment context for a face-down cast (morph / disguise). CR 708.2: the spell has no
          * name, no mana cost, no color, and no card types or subtypes other than creature, with
@@ -287,10 +310,12 @@ fun ManaRestriction.isSatisfiedBy(context: SpellPaymentContext): Boolean = when 
     // Bound to SpellsWithExactColorCount when the mana is made, like OfChosenType above.
     is ManaRestriction.SpellsOfChosenColor -> false
     is ManaRestriction.CastFromExileOnly -> !context.isAbilityActivation && context.isFromExile
-    is ManaRestriction.CastFromGraveyardOnly -> !context.isAbilityActivation && context.isFromGraveyard
+    is ManaRestriction.CastFromGraveyardOnly -> !context.isAbilityActivation &&
+        (context.isFromGraveyard || (anyGraveyard && context.isFromAnyGraveyard))
     is ManaRestriction.DisturbCostOnly -> !context.isAbilityActivation && context.isDisturbCast
     is ManaRestriction.CastFromNonHandOnly -> !context.isAbilityActivation && !context.isFromHand
-    is ManaRestriction.TurnPermanentsFaceUpOnly -> context.isTurnFaceUpAction
+    is ManaRestriction.TurnPermanentsFaceUpOnly -> context.isTurnFaceUpAction &&
+        procedures.let { it == null || context.turnFaceUpProcedure in it }
     is ManaRestriction.FaceDownSpellsOnly -> !context.isAbilityActivation && context.isFaceDownCast
     is ManaRestriction.UnlockDoorOnly -> context.isUnlockDoorAction
     is ManaRestriction.ForetellOnly -> context.isForetellAction

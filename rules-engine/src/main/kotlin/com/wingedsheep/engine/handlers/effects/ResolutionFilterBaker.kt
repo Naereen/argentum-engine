@@ -3,10 +3,12 @@ package com.wingedsheep.engine.handlers.effects
 import com.wingedsheep.engine.handlers.DynamicAmountEvaluator
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
+import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
@@ -27,7 +29,8 @@ import com.wingedsheep.sdk.serialization.ScriptTreeWalker
  * baked, never the matching objects.
  *
  * Context-bound references are rewritten to [EffectTarget.SpecificEntity]: positional, pipeline
- * and bound-variable targets, the target / triggering / chosen / defending player, and the
+ * and bound-variable targets, the first target's controller ([EffectTarget.TargetController] —
+ * Mark for Death's "creatures that player controls"), the target / triggering / chosen / defending player, and the
  * leaf predicates [ControllerPredicate.ControlledByTargetPlayer],
  * [ControllerPredicate.ControlledByTargetOpponent] and
  * [ControllerPredicate.ControlledByTriggeringPlayer]. Anything that doesn't resolve now (no
@@ -45,6 +48,14 @@ import com.wingedsheep.sdk.serialization.ScriptTreeWalker
  * objects. The layer projector can't evaluate a dynamic amount (it has no resolving context), so
  * an unbaked dynamic predicate in a floating group filter matches nothing. Amounts phrased
  * relative to the object under test (`Player.Candidate`) have no single value and stay symbolic.
+ *
+ * A group's "other than the target / triggering object" exclusion is pinned the same way, to
+ * [GroupFilter.excludedEntities], and so is an identity test against an object the resolving
+ * context names: [StatePredicate.IsEntity] over a target, pipeline, bound-variable, triggering,
+ * damage or cost reference is rewritten to [EffectTarget.SpecificEntity] — Terrifying Presence's
+ * "prevent all combat damage that would be dealt by creatures other than target creature this
+ * turn" keeps excluding that creature long after the spell (and its targets) are gone. A
+ * reference that names nothing now stays symbolic.
  */
 object ResolutionFilterBaker {
 
@@ -55,7 +66,31 @@ object ResolutionFilterBaker {
         amounts: DynamicAmountEvaluator? = null
     ): GroupFilter {
         val baked = bake(filter.baseFilter, context, state, amounts)
-        return if (baked == filter.baseFilter) filter else filter.copy(baseFilter = baked)
+        val withBase = if (baked == filter.baseFilter) filter else filter.copy(baseFilter = baked)
+        return bakeExclusions(withBase, context)
+    }
+
+    /**
+     * "Other creatures that player controls" — [GroupFilter.excludeTarget] and
+     * [GroupFilter.excludeTriggeringEntity] name an object only the resolving context knows, so
+     * they are pinned to its id in [GroupFilter.excludedEntities]. A flag whose object this context
+     * doesn't have stays symbolic.
+     */
+    private fun bakeExclusions(filter: GroupFilter, context: EffectContext): GroupFilter {
+        val target = if (filter.excludeTarget) {
+            when (val first = context.targets.firstOrNull()) {
+                is ChosenTarget.Permanent -> first.entityId
+                is ChosenTarget.Card -> first.cardId
+                else -> null
+            }
+        } else null
+        val triggering = if (filter.excludeTriggeringEntity) context.triggeringEntityId else null
+        if (target == null && triggering == null) return filter
+        return filter.copy(
+            excludeTarget = filter.excludeTarget && target == null,
+            excludeTriggeringEntity = filter.excludeTriggeringEntity && triggering == null,
+            excludedEntities = filter.excludedEntities + listOfNotNull(target, triggering)
+        )
     }
 
     fun bake(
@@ -68,11 +103,71 @@ object ResolutionFilterBaker {
         val cardPredicates =
             if (amounts == null) filter.cardPredicates
             else filter.cardPredicates.map { bake(it, context, state, amounts) }
+        val statePredicates = filter.statePredicates.map { bake(it, context, state) }
         val anyOf = filter.anyOf.map { bake(it, context, state, amounts) }
         return if (predicate == filter.controllerPredicate && cardPredicates == filter.cardPredicates &&
-            anyOf == filter.anyOf
+            statePredicates == filter.statePredicates && anyOf == filter.anyOf
         ) filter
-        else filter.copy(controllerPredicate = predicate, cardPredicates = cardPredicates, anyOf = anyOf)
+        else filter.copy(
+            controllerPredicate = predicate,
+            cardPredicates = cardPredicates,
+            statePredicates = statePredicates,
+            anyOf = anyOf
+        )
+    }
+
+    /** [StatePredicate.IsEntity] over a context-bound reference, pinned to the object it names now. */
+    private fun bake(predicate: StatePredicate, context: EffectContext, state: GameState): StatePredicate =
+        when (predicate) {
+            is StatePredicate.IsEntity ->
+                if (!isContextBoundObject(predicate.reference)) predicate
+                else TargetResolutionUtils.resolveEntity(predicate.reference, context, state)
+                    ?.let { StatePredicate.IsEntity(EffectTarget.SpecificEntity(it)) }
+                    ?: predicate
+            is StatePredicate.Not -> bake(predicate.predicate, context, state).let {
+                if (it == predicate.predicate) predicate else StatePredicate.Not(it)
+            }
+            is StatePredicate.And -> predicate.predicates.map { bake(it, context, state) }.let {
+                if (it == predicate.predicates) predicate else StatePredicate.And(it)
+            }
+            is StatePredicate.Or -> predicate.predicates.map { bake(it, context, state) }.let {
+                if (it == predicate.predicates) predicate else StatePredicate.Or(it)
+            }
+            else -> predicate
+        }
+
+    /**
+     * [filter] with every identity test pinned to [leavingId] rewritten to name nothing, for when
+     * that object leaves the battlefield: it comes back as a new object (CR 400.7) the pinned
+     * effect never saw. "Creatures other than target creature" then covers the returned creature,
+     * and a positive pin matches nothing — the empty [StatePredicate.Or] is the constant false.
+     */
+    fun unpin(filter: GameObjectFilter, leavingId: com.wingedsheep.sdk.model.EntityId): GameObjectFilter {
+        fun rewrite(predicate: StatePredicate): StatePredicate = when (predicate) {
+            is StatePredicate.IsEntity ->
+                if ((predicate.reference as? EffectTarget.SpecificEntity)?.entityId == leavingId) StatePredicate.Or(emptyList())
+                else predicate
+            is StatePredicate.Not -> rewrite(predicate.predicate).let { if (it == predicate.predicate) predicate else StatePredicate.Not(it) }
+            is StatePredicate.And -> predicate.predicates.map(::rewrite).let { if (it == predicate.predicates) predicate else StatePredicate.And(it) }
+            is StatePredicate.Or -> predicate.predicates.map(::rewrite).let { if (it == predicate.predicates) predicate else StatePredicate.Or(it) }
+            else -> predicate
+        }
+        val statePredicates = filter.statePredicates.map(::rewrite)
+        val anyOf = filter.anyOf.map { unpin(it, leavingId) }
+        return if (statePredicates == filter.statePredicates && anyOf == filter.anyOf) filter
+        else filter.copy(statePredicates = statePredicates, anyOf = anyOf)
+    }
+
+    /**
+     * An object reference only the resolving context can answer. The source, its attachments and
+     * the granter mean the same object at the point of use, so they stay symbolic.
+     */
+    private fun isContextBoundObject(reference: EffectTarget.SingleEntity): Boolean = when (reference) {
+        is EffectTarget.ContextTarget, is EffectTarget.BoundVariable, is EffectTarget.PipelineTarget,
+        EffectTarget.TriggeringEntity, EffectTarget.TargetingSource, EffectTarget.DamageSource,
+        EffectTarget.DamageRecipient, is EffectTarget.DiscardedAsCost, is EffectTarget.RevealedAsCost,
+        is EffectTarget.SacrificedAsCost, is EffectTarget.ExiledAsCost, is EffectTarget.TappedAsCost -> true
+        else -> false
     }
 
     private fun bake(
@@ -144,7 +239,8 @@ object ResolutionFilterBaker {
             ?.let { ControllerPredicate.ControlledByReferencedPlayer(EffectTarget.SpecificEntity(it)) }
 
     private fun isContextBound(target: EffectTarget): Boolean = when (target) {
-        is EffectTarget.PipelineTarget, is EffectTarget.ContextTarget, is EffectTarget.BoundVariable -> true
+        is EffectTarget.PipelineTarget, is EffectTarget.ContextTarget, is EffectTarget.BoundVariable,
+        EffectTarget.TargetController -> true
         is EffectTarget.PlayerRef -> when (target.player) {
             Player.TargetPlayer, Player.TargetOpponent, Player.Any, Player.TriggeringPlayer,
             Player.DefendingPlayer, Player.ChosenOpponent, Player.ChosenPlayer,

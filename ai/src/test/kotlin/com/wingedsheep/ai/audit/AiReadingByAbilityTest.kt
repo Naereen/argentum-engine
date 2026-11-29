@@ -69,15 +69,15 @@ class AiReadingByAbilityTest : FunSpec({
     }
 
     test("combat and timing gaps are placed on the activated ability that has them") {
-        // "{3}: Until end of turn, this creature loses defender and gains flying."
-        val reading = AiReadingAudit.read(card("Gargoyle Sentinel"))
+        // "{1}: This creature can't be blocked this turn except by creatures with haste."
+        val reading = AiReadingAudit.read(card("Gingerbrute"))
         val activated = reading.abilities.filter { it.ability.kind == AbilityKind.ACTIVATED }
-        activated shouldHaveSize 1
-        val ability = activated.single()
+        activated shouldHaveSize 2
+        val ability = activated.first()
         ability.readFully shouldBe false
         ability.ability.title shouldBe "Activated ability ${ability.ability.number}"
-        ability.findings.filter { it.check == Check.COMBAT && !it.read }.map { it.effectType } shouldBe listOf("RemoveKeywordEffect")
-        ability.findings.filter { it.check == Check.TIMING && !it.read }.map { it.effectType } shouldBe listOf("RemoveKeywordEffect")
+        ability.findings.filter { it.check == Check.COMBAT && !it.read }.map { it.effectType } shouldBe listOf("GrantCantBeBlockedExceptByEffect")
+        ability.findings.filter { it.check == Check.TIMING && !it.read }.map { it.effectType } shouldBe listOf("GrantCantBeBlockedExceptByEffect")
         ability.findings.first { it.check == Check.TIMING && !it.read }.reason shouldBe "no timing for this until-end-of-turn effect"
     }
 
@@ -170,13 +170,15 @@ class AiReadingByAbilityTest : FunSpec({
         AiReadingAudit.audit(card("Portent Tracker")).map { it.key } shouldContain "intent: RemoveCountersEffect"
     }
 
-    test("a leaves-trigger returning what its permanent exiled needs no intent, but a return into a hand stays flagged") {
+    test("a leaves-trigger returning what its permanent exiled needs no intent, and a return of our own stashed card into hand is recursion") {
         val ring = AiReadingAudit.read(card("Oblivion Ring"))
         ring.readFully shouldBe true
         ring.abilities.filter { it.ability.kind == AbilityKind.TRIGGERED }
             .flatMap { it.findings }.filter { it.check == Check.INTENT }
             .any { it.reason.contains("needs no intent") } shouldBe true
-        AiReadingAudit.audit(card("Hoarding Dragon")).map { it.key } shouldBe listOf("intent: Pipeline(FromLinkedExile→hand)")
+        // Hoarding Dragon's pile is the artifact it searched out of our own library, so its return
+        // to "its owner's hand" is a recursion of our own card, read like Bane Alley Broker's.
+        AiReadingAudit.read(card("Hoarding Dragon")).readFully shouldBe true
     }
 
     test("a return to hand chosen among its controller's own permanents needs no intent, and a bounce that reaches others reads as removal") {
@@ -195,5 +197,11 @@ class AiReadingByAbilityTest : FunSpec({
         val squareUp = AiReadingAudit.read(card("Square Up"))
         squareUp.abilities.flatMap { it.findings }.filter { it.check == Check.INTENT }
             .any { it.read && it.reason.contains("makes a creature better in combat") } shouldBe true
+    }
+
+    test("a permanent changing its own creature types needs no intent") {
+        AiReadingAudit.audit(card("Warden of the First Tree")).map { it.key } shouldNotContain "intent: SetCreatureSubtypesEffect"
+        AiReadingAudit.audit(card("Ascendant Spirit")).map { it.key } shouldNotContain "intent: SetCreatureSubtypesEffect"
+        AiReadingAudit.read(card("Warden of the First Tree")).readFully shouldBe true
     }
 })

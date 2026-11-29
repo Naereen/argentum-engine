@@ -10716,7 +10716,7 @@
                         "name": "t0"
                     },
                     "affected": "Self",
-                    "sourceFromAnyZone": true,
+                    "sourceRead": "ANY_ZONE",
                     "exceptions": {
                         "powerOverride": 0,
                         "toughnessOverride": 0
@@ -13898,7 +13898,10 @@
                         "name": "t0"
                     },
                     "destination": "Library",
-                    "positionFromTop": 2
+                    "positionFromTop": {
+                        "type": "Fixed",
+                        "amount": 2
+                    }
                 },
                 "targetRequirement": {
                     "type": "TargetObject",

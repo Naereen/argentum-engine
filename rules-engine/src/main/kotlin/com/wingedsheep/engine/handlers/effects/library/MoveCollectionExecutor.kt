@@ -207,7 +207,9 @@ class MoveCollectionExecutor(
             // "If this would enter, you may [pay] instead" (EntersOnlyIfPaid) — asked once each entry
             // copy is settled (CR 614.12), since it decides whether each card enters at all.
             com.wingedsheep.engine.handlers.effects.EffectEntryPayments.prepare(
-                state, effect, context, entrants, cardRegistry, predicateEvaluator
+                state, effect, context, entrants, cardRegistry, predicateEvaluator,
+                entersTapped = (destination as? CardDestination.ToZone)?.placement
+                    .let { it == ZonePlacement.Tapped || it == ZonePlacement.TappedAndAttacking },
             )?.let { return it }
             if (targetFinder != null) {
                 val prepared = com.wingedsheep.engine.handlers.effects.copy.CopyAuraEntry.prepare(
@@ -393,7 +395,8 @@ class MoveCollectionExecutor(
     /**
      * [MoveCollectionEffect.attachTo]: every Aura, Equipment and Fortification card in [cards]
      * enters the battlefield attached to the named host — no enchant choice, the effect specifies
-     * it (CR 303.4f). Legality is [AttachmentMover.couldAttachCard]'s. An Aura the host can't
+     * it (CR 303.4f). The host may be a player, for an "Enchant player" Aura. Legality is
+     * [AttachmentMover.couldAttachCard]'s. An Aura the host can't
      * legally carry, or every Aura when the host has left the battlefield, stays where it is
      * (CR 303.4i); an Equipment or Fortification that can't be attached instead enters unattached
      * (CR 301.5e), with the rest of the collection, which moves through the ordinary path.
@@ -406,7 +409,11 @@ class MoveCollectionExecutor(
         attachTo: com.wingedsheep.sdk.scripting.targets.EffectTarget,
         effect: MoveCollectionEffect
     ): EffectResult {
-        val hostId = context.resolveTarget(attachTo, state)?.takeIf { it in state.getBattlefield() }
+        // The host is a permanent, or a player for an "Enchant player" Aura (a Curse put onto the
+        // battlefield attached to a player, Curse of Misfortunes). A player who has left the game is
+        // no host, just as a permanent that left the battlefield isn't.
+        fun hostPresent(s: GameState, id: EntityId) = id in s.getBattlefield() || id in s.activePlayers
+        val hostId = context.resolveTarget(attachTo, state)?.takeIf { hostPresent(state, it) }
         val defaultControllerId = resolvePlayer(destination.player, context, state) ?: context.controllerId
         fun controllerOf(cardId: EntityId, card: CardComponent): EntityId = if (effect.underOwnersControl) {
             state.getEntity(cardId)?.get<OwnerComponent>()?.playerId ?: card.ownerId ?: defaultControllerId
@@ -435,7 +442,7 @@ class MoveCollectionExecutor(
                 val controllerId = controllerOf(cardId, card)
                 // The host can leave mid-loop (an earlier entrant's replacement effect); the rest
                 // then behave as if it were already gone.
-                if (hostId !in newState.getBattlefield()) {
+                if (!hostPresent(newState, hostId)) {
                     if (!card.typeLine.isAura) others.add(cardId)
                     continue
                 }
@@ -690,7 +697,9 @@ class MoveCollectionExecutor(
             // One card has no order to choose. The prompt still runs where it is the player's only
             // *look* at the card ("look at the top card of your library", lookAtTopAndReorder), and
             // is skipped only when a selection in this same pipeline just displayed it to the
-            // chooser (scry 1 / surveil 1 keeping it on top). Skipping therefore never hides
+            // chooser (scry 1 / surveil 1 keeping it on top), or when it is a permanent still on
+            // the battlefield — public until it lands (Aetherspouts putting one attacker on
+            // top). Skipping therefore never hides
             // anything the chooser wouldn't otherwise see. Two or more cards are always asked
             // about, even copies of one card: every seat sees whether a question is pending but
             // not which cards are going back, so skipping for copies would tell the other players
@@ -703,7 +712,8 @@ class MoveCollectionExecutor(
                 ]
             }.orEmpty()
             val noOrderToChoose = cards.size == 1
-            val alreadySeen = cards.isNotEmpty() && cards.all { it in shown }
+            val alreadySeen = cards.isNotEmpty() &&
+                cards.all { it in shown || it in state.getBattlefield() }
             if (countHidden || ((!isBottom || cards.size > 1) && !(alreadySeen && noOrderToChoose))) {
                 return pauseForOrderDecision(state, context, cards, destZone, destPlayerId, destination.placement, chooserId, revealed, storeMovedAs)
             }
@@ -767,10 +777,18 @@ class MoveCollectionExecutor(
 
         val isOwnLibrary = destPlayerId == playerId
         val libraryOwner = if (isOwnLibrary) "your" else "their"
-        val promptText = when (placement) {
-            ZonePlacement.Bottom -> "Put the revealed cards on the bottom of $libraryOwner library in any order."
-            else -> if (cards.size == 1) "Look at the top card of $libraryOwner library."
-                else "Look at the top ${cards.size} cards of $libraryOwner library. Put them back in any order."
+        // Permanents headed for a library (Aetherspouts) aren't "the top cards" yet.
+        val fromBattlefield = cards.isNotEmpty() && cards.all { it in state.getBattlefield() }
+        val promptText = when {
+            fromBattlefield -> {
+                val end = if (placement == ZonePlacement.Bottom) "bottom" else "top"
+                "Put these permanents on the $end of $libraryOwner library in any order."
+            }
+            else -> when (placement) {
+                ZonePlacement.Bottom -> "Put the revealed cards on the bottom of $libraryOwner library in any order."
+                else -> if (cards.size == 1) "Look at the top card of $libraryOwner library."
+                    else "Look at the top ${cards.size} cards of $libraryOwner library. Put them back in any order."
+            }
         }
 
         val decision = { decisionId: String -> ReorderLibraryDecision(

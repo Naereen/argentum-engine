@@ -31,6 +31,7 @@ import com.wingedsheep.engine.mechanics.targeting.TargetValidator
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.ZoneKey
 import com.wingedsheep.engine.state.components.battlefield.AbilityActivatedThisTurnComponent
 import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
 import com.wingedsheep.engine.state.components.battlefield.ClassLevelComponent
@@ -100,6 +101,7 @@ internal class ActivationValidator(
         val abilityLookup = abilityResolver.lookup(state, action.sourceId, action.abilityId)
             ?: return "Ability not found on this card"
         val ability = abilityLookup.ability
+        checkFaceDownInExile(state, action, abilityLookup)?.let { return it }
 
         checkManaPaymentWindow(state, action, ability, manaPaymentWindow)?.let { return it }
         checkSplitSecond(state, ability)?.let { return it }
@@ -131,6 +133,7 @@ internal class ActivationValidator(
 
         return checkBatchActivation(action, effectiveCost, effectiveTargetReqs)
             ?: checkSubmittedTotalExileSelection(state, action, effectiveCost)
+            ?: checkExileXSelection(state, action, ability, effectiveCost)
             ?: checkLoyaltyAbilityTiming(state, action, container, ability)
             ?: checkSorcerySpeedTiming(state, action, ability)
             ?: checkAttachedCreatureSummoningSickness(state, container, effectiveCost)
@@ -142,6 +145,23 @@ internal class ActivationValidator(
             ?: checkActivationRestrictions(state, action, ability)
             ?: checkTargets(state, targetAction, cardComponent, effectiveCost, effectiveTargetReqs)
             ?: checkDamageDistribution(state, action, ability)
+    }
+
+    /**
+     * A card exiled face down has no characteristics (CR 406.3a): the abilities its definition
+     * prints don't exist there, though one an effect granted it still does. The enumerator offers
+     * none of them; this rejects a client that names one anyway.
+     */
+    private fun checkFaceDownInExile(
+        state: GameState,
+        action: ActivateAbility,
+        lookup: ActivatedAbilityLookup,
+    ): String? {
+        val printed = lookup is ActivatedAbilityLookup.DirectDefinition ||
+            lookup is ActivatedAbilityLookup.DefinitionDerivedClass ||
+            lookup is ActivatedAbilityLookup.CopyException
+        if (!printed || !com.wingedsheep.engine.state.isFaceDownInExile(state, action.sourceId)) return null
+        return "A card exiled face down has no abilities"
     }
 
     /**
@@ -393,6 +413,42 @@ internal class ActivationValidator(
         } else null
     }
 
+    /**
+     * An `ExileXFromGraveyard` cost binds X to the size of the exiled pile, so a client-supplied
+     * pile must arrive with that X: a pile with no (or a different) `xValue` would otherwise pay
+     * X = 0 and exile nothing. Every `GameAction` field is client-supplied; the selection pause's
+     * own resume always sends both.
+     *
+     * An exile-X cost whose X can't be 0 — "Exile one or more creature cards from your graveyard"
+     * (Corpseweft) is `ExileXFromGraveyard` under `minimumXValue = 1` — also can't be activated
+     * without that many matching cards (a cost that can't be paid can't be activated). A pile
+     * below the floor is then an X below `minimumXValue`, which ActivateAbilityHandler rejects.
+     */
+    private fun checkExileXSelection(
+        state: GameState,
+        action: ActivateAbility,
+        ability: ActivatedAbility,
+        effectiveCost: AbilityCost,
+    ): String? {
+        val cost = effectiveCost.extractExileXFromGraveyardCost() ?: return null
+        val submitted = action.costPayment?.exiledCards.orEmpty()
+        if (submitted.isNotEmpty() && action.xValue != submitted.size) {
+            return "X must equal the number of cards exiled to pay this cost"
+        }
+        val minimum = ability.minimumXValue
+        if (minimum <= 0) return null
+        val candidates = costHandler.findMatchingCardsUnified(
+            state,
+            state.getZone(ZoneKey(action.playerId, Zone.GRAVEYARD)),
+            cost.filter,
+            action.playerId,
+            sourceId = action.sourceId
+        )
+        return if (candidates.size < minimum) {
+            "Not enough ${cost.filter.description}s in your graveyard to pay this cost"
+        } else null
+    }
+
     /** Check timing for planeswalker abilities. */
     private fun checkLoyaltyAbilityTiming(
         state: GameState,
@@ -620,6 +676,11 @@ internal class ActivationValidator(
     ): String? {
         if (effectiveTargetReqs.isEmpty() && action.targets.isNotEmpty()) return "This ability has no targets"
         val controllerTargetReqs = effectiveTargetReqs.filter { it.chooser == TargetChooser.Controller }
+        // Every target is someone else's pick (an opponent's, or drawn at random): the engine
+        // chooses them during execute(), so a client-sent target would skip that choice.
+        if (controllerTargetReqs.isEmpty() && action.targets.isNotEmpty()) {
+            return "This ability's targets aren't chosen by its controller"
+        }
         // For a variable-count "exile/sacrifice one or more permanents you control" cost, X is
         // defined by the payer's cost choice (CR 601.2b) — the chosen set's total mana value
         // (Fabrication Foundry, whose reanimation target's "mana value X or less" legality is

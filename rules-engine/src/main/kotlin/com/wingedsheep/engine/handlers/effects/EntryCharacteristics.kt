@@ -60,7 +60,7 @@ object EntryCharacteristics {
         predicateEvaluator: PredicateEvaluator,
         entersWith: com.wingedsheep.sdk.scripting.effects.EntersWithCharacteristics? = null,
     ): com.wingedsheep.engine.mechanics.layers.ProjectedState? {
-        val choice = GrantedEntryCopy.find(state, entityId, predicateEvaluator)?.chosen(entryCopy) ?: entryCopy
+        val choice = GrantedEntryCopy.find(state, entityId, predicateEvaluator, controllerId)?.chosen(entryCopy) ?: entryCopy
         var scratch = choice?.takeIf { it.copiedCard != null }
             ?.let { EffectCopyEntry.apply(state, entityId, it) } ?: state
         val container = scratch.getEntity(entityId) ?: return null
@@ -76,6 +76,8 @@ object EntryCharacteristics {
         entersWith?.let {
             scratch = com.wingedsheep.engine.handlers.effects.zones.CharacteristicsEntry.apply(scratch, entityId, controller, it)
         }
+        // So are the printed "enters as a … in addition to its other types" replacements (EntersAs).
+        scratch = EntersWithReplacements.applyEntersAsToScratch(scratch, entityId, controller, cardRegistry, predicateEvaluator)
         return scratch.projectedState
     }
 

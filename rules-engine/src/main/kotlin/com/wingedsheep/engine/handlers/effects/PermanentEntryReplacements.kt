@@ -10,6 +10,8 @@ import com.wingedsheep.engine.core.DecisionResponse
 import com.wingedsheep.engine.core.NumberChosenResponse
 import com.wingedsheep.engine.core.OptionChosenResponse
 import com.wingedsheep.engine.state.components.battlefield.ChoiceValue
+import com.wingedsheep.engine.state.components.battlefield.colorChoiceValue
+import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.engine.core.ChooseNumberDecision
 import com.wingedsheep.engine.core.ChooseOptionDecision
@@ -513,7 +515,7 @@ object PermanentEntryReplacements {
         fun <T> option(options: List<T>): T? = (response as? OptionChosenResponse)?.let { options.getOrNull(it.optionIndex) }
         return when (question.choiceType) {
             ChoiceType.COLOR -> (response as? ColorChosenResponse)
-                ?.let { ChoiceSlot.COLOR to ChoiceValue.ColorChoice(it.color) }
+                ?.let { ChoiceSlot.COLOR to colorChoiceValue(it.color, it.colors) }
             ChoiceType.CREATURE_TYPE -> option(question.creatureTypes)
                 ?.let { ChoiceSlot.CREATURE_TYPE to ChoiceValue.TextChoice(it) }
             ChoiceType.PLANESWALKER_TYPE -> option(question.planeswalkerTypes)
@@ -524,8 +526,10 @@ object PermanentEntryReplacements {
                 ?.let { ChoiceSlot.MODE to ChoiceValue.TextChoice(it) }
             ChoiceType.BASIC_LAND_TYPE -> option(question.landTypes)
                 ?.let { ChoiceSlot.LAND_TYPE to ChoiceValue.TextChoice(it) }
-            ChoiceType.OPPONENT -> option(question.opponentIds)
+            ChoiceType.OPPONENT -> option(question.playerIds)
                 ?.let { ChoiceSlot.OPPONENT to ChoiceValue.EntityChoice(it) }
+            ChoiceType.PLAYER -> option(question.playerIds)
+                ?.let { ChoiceSlot.PLAYER to ChoiceValue.EntityChoice(it) }
             ChoiceType.CARD_NAME -> option(question.cardNames)
                 ?.let { ChoiceSlot.CARD_NAME to ChoiceValue.TextChoice(it) }
             ChoiceType.NUMBER -> (response as? NumberChosenResponse)
@@ -611,10 +615,58 @@ object PermanentEntryReplacements {
     }
 
     /**
+     * Who makes [choice] for a permanent entering under [controllerId]: the controller, or for an
+     * [Player.AnOpponent] chooser ("an opponent of your choice", Tribute — CR 702.104a) the opponent
+     * the controller picked, recorded under [ChoiceSlot.OPPONENT] ([recordedOpponent]). With a single
+     * opponent there is nothing to pick. `null` means the controller must pick first, among
+     * [GameState.getOpponents] — the [opponentOfYourChoiceQuestion] both entry paths ask.
+     */
+    fun entersChoiceChooser(
+        state: GameState,
+        controllerId: EntityId,
+        choice: EntersWithChoice,
+        recordedOpponent: EntityId?,
+    ): EntityId? {
+        if (choice.chooser != Player.AnOpponent) return controllerId
+        val opponents = state.getOpponents(controllerId)
+        if (recordedOpponent != null && recordedOpponent in opponents) return recordedOpponent
+        return when (opponents.size) {
+            0 -> controllerId
+            1 -> opponents.single()
+            else -> null
+        }
+    }
+
+    /**
+     * The controller's "choose an opponent" question that precedes an [Player.AnOpponent] choice in a
+     * game with more than one opponent ([entersChoiceChooser] returned `null`). Its answer is read
+     * like a [ChoiceType.OPPONENT] choice, into [ChoiceSlot.OPPONENT].
+     */
+    fun opponentOfYourChoiceQuestion(
+        state: GameState,
+        decisionId: String,
+        controllerId: EntityId,
+        opponentIds: List<EntityId>,
+        context: DecisionContext,
+    ): ChooseOptionDecision = ChooseOptionDecision(
+        id = decisionId,
+        playerId = controllerId,
+        prompt = "Choose an opponent to make the choice for ${context.sourceName ?: "this permanent"}",
+        context = context,
+        options = playerNames(state, opponentIds),
+    )
+
+    private fun playerNames(state: GameState, playerIds: List<EntityId>): List<String> =
+        playerIds.map { pid -> state.getEntity(pid)?.get<PlayerComponent>()?.name ?: "Player ${pid.value}" }
+
+    /**
      * Build the question for one [EntersWithChoice] of [entityId] — shared by the post-entry pause
      * above and the pre-entry preparation of an effect-driven entry
      * ([com.wingedsheep.engine.handlers.effects.EffectEntryChoices]).
      *
+     * @param recordedOpponent the opponent already picked to make an [Player.AnOpponent] choice
+     *   (see [entersChoiceChooser]); read off the permanent by default, supplied by an effect-driven
+     *   entry whose answers ride its context until it arrives.
      * @return `null` if the choice cannot be presented (see [pauseForEntersWithChoice]).
      */
     fun entersChoicePrompt(
@@ -627,6 +679,7 @@ object PermanentEntryReplacements {
         cardNameOptions: List<String> = emptyList(),
         syntheticRiot: Boolean = false,
         syntheticRiotRemaining: Int = 0,
+        recordedOpponent: EntityId? = state.getEntity(entityId)?.chosenOpponent(),
     ): EntersChoicePrompt? {
         // Drawn on entry, not asked (see EntersWithReplacements.applyFromDefinition).
         if (choice.atRandom) return null
@@ -636,6 +689,23 @@ object PermanentEntryReplacements {
             else -> controllerId
         }
         val name = cardComponent.name
+        val chooserId = entersChoiceChooser(state, controllerId, choice, recordedOpponent) ?: run {
+            // "An opponent of your choice" with several opponents: the controller picks one first.
+            val opponentIds = state.getOpponents(controllerId)
+            val context = DecisionContext(sourceId = entityId, sourceName = name, phase = DecisionPhase.RESOLUTION)
+            return EntersChoicePrompt(
+                { id -> opponentOfYourChoiceQuestion(state, id, controllerId, opponentIds, context) },
+                EntersWithChoiceOnBattlefieldContinuation(
+                    entityId = entityId,
+                    controllerId = controllerId,
+                    choiceType = ChoiceType.OPPONENT,
+                    playerIds = opponentIds,
+                    forChoice = choice.choiceType,
+                    fromZone = fromZone,
+                ),
+                state,
+            )
+        }
 
         fun context() = DecisionContext(
             sourceId = entityId,
@@ -653,7 +723,9 @@ object PermanentEntryReplacements {
                 pause(
                     { id -> ChooseColorDecision(
                         id, chooserId, colorChoicePrompt(choice), context(),
-                        availableColors = Color.entries.toSet() - choice.excludedColors
+                        availableColors = Color.entries.toSet() - choice.excludedColors,
+                        maxColors = choice.colorCount,
+                        minColors = choice.colorCount
                     ) },
                     EntersWithChoiceOnBattlefieldContinuation(
                         entityId = entityId,
@@ -776,11 +848,9 @@ object PermanentEntryReplacements {
             }
 
             ChoiceType.OPPONENT -> {
-                val opponentIds = state.turnOrder.filter { it != chooserId }
+                val opponentIds = state.getOtherPlayers(chooserId)
                 if (opponentIds.isEmpty()) return null
-                val opponentNames = opponentIds.map { pid ->
-                    state.getEntity(pid)?.get<PlayerComponent>()?.name ?: "Player ${pid.value}"
-                }
+                val opponentNames = playerNames(state, opponentIds)
                 pause(
                     { id -> ChooseOptionDecision(
                         id = id,
@@ -793,7 +863,27 @@ object PermanentEntryReplacements {
                         entityId = entityId,
                         controllerId = controllerId,
                         choiceType = ChoiceType.OPPONENT,
-                        opponentIds = opponentIds,
+                        playerIds = opponentIds,
+                        fromZone = fromZone
+                    )
+                )
+            }
+
+            ChoiceType.PLAYER -> {
+                val playerIds = state.activePlayers
+                pause(
+                    { id -> ChooseOptionDecision(
+                        id = id,
+                        playerId = chooserId,
+                        prompt = "Choose a player",
+                        context = context(),
+                        options = playerNames(state, playerIds)
+                    ) },
+                    EntersWithChoiceOnBattlefieldContinuation(
+                        entityId = entityId,
+                        controllerId = controllerId,
+                        choiceType = ChoiceType.PLAYER,
+                        playerIds = playerIds,
                         fromZone = fromZone
                     )
                 )

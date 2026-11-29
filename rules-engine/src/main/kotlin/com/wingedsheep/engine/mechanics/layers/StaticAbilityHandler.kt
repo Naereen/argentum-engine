@@ -807,6 +807,12 @@ class StaticAbilityHandler(
             // Land-play permissions, read from the holder's projected statics (LandDropUtils.getAdditionalLandDrops /
             // hasGraveyardLandPlayPermission), so printed, resolved-effect and GrantStaticAbility routes all count
             // and a ConditionalStaticAbility gate is honored by projection itself.
+            // Read by the untap step (BeginningPhaseManager) from each permanent's projected statics,
+            // so a printed one and one granted by GrantStaticAbility (Urban Burgeoning) both count.
+            is UntapSelfDuringOtherUntapSteps -> ContinuousEffectData(
+                modification = Modification.GrantStaticAbility(ability),
+                affectsFilter = AffectsFilter.Self,
+            )
             is GrantAdditionalLandDrop, is MayPlayLandsFromGraveyard -> ContinuousEffectData(
                 modification = Modification.GrantStaticAbility(ability),
                 affectsFilter = AffectsFilter.Self,
@@ -878,7 +884,7 @@ class StaticAbilityHandler(
             }
             is GrantProtectionFromChosenColorToGroup -> {
                 ContinuousEffectData(
-                    modification = Modification.GrantProtectionFromChosenColor,
+                    modification = Modification.GrantProtectionFromChosenColor(ability.spares),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -899,9 +905,9 @@ class StaticAbilityHandler(
             is GrantProtectionFromToGroup -> {
                 val scope = ability.scope
                 ContinuousEffectData(
-                    // A chosen card type is bound to this permanent's entry choice, read at apply time.
-                    modification = if (scope is com.wingedsheep.sdk.scripting.ProtectionScope.ChosenCardType) {
-                        Modification.GrantProtectionFromChosenCardType(scope.slot)
+                    // A chosen card type or subtype is bound to this permanent's entry choice, read at apply time.
+                    modification = if (com.wingedsheep.engine.mechanics.targeting.ProtectionKeywords.isSourceBound(scope)) {
+                        Modification.GrantProtectionFromChosen(scope)
                     } else {
                         Modification.GrantProtectionFrom(
                             com.wingedsheep.engine.mechanics.targeting.ProtectionKeywords.keywordsFor(scope)
@@ -912,7 +918,7 @@ class StaticAbilityHandler(
             }
             is GrantProtectionFromControlledColors -> {
                 ContinuousEffectData(
-                    modification = Modification.GrantProtectionFromControlledColors,
+                    modification = Modification.GrantProtectionFromControlledColors(ability.spares),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -978,7 +984,7 @@ class StaticAbilityHandler(
             }
             is RemoveKeywordStatic -> {
                 ContinuousEffectData(
-                    modification = Modification.RemoveKeyword(ability.keyword),
+                    modification = Modification.RemoveKeyword(ability.keyword, prohibitsGain = ability.cantHaveOrGain),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -1156,7 +1162,7 @@ class StaticAbilityHandler(
             }
             is GrantProtection -> {
                 ContinuousEffectData(
-                    modification = Modification.GrantProtectionFromColor(ability.color.name),
+                    modification = Modification.GrantProtectionFromColor(ability.color.name, ability.spares),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -1318,8 +1324,9 @@ class StaticAbilityHandler(
             is com.wingedsheep.sdk.scripting.MustBlockEachAttacker,
             is com.wingedsheep.sdk.scripting.CanBlockAsThoughUntapped,
             is com.wingedsheep.sdk.scripting.SuppressLandwalkForGroup,
+            is com.wingedsheep.sdk.scripting.CanBlockAsThoughHadReach,
             is CantAttackUnless,
-            is com.wingedsheep.sdk.scripting.CantAttackUnlessSacrifice,
+            is com.wingedsheep.sdk.scripting.CantAttackUnlessPermanentCost,
             is com.wingedsheep.sdk.scripting.ExertAsItAttacks,
             is CantAttackUnlessCoAttacker,
             is com.wingedsheep.sdk.scripting.CanOnlyAttackAlone,
@@ -1332,6 +1339,7 @@ class StaticAbilityHandler(
             is CantBeBlockedByCreaturesWithLessPower,
             is CantBeBlockedByMoreThan,
             is com.wingedsheep.sdk.scripting.CantBeBlockedByFewerThan,
+            is com.wingedsheep.sdk.scripting.CantBeBlockedUnlessAllDefendersBlock,
             is CantBeBlockedIfCastSpellType,
             is CantBeBlockedIfDefenderControls,
             is CantBeBlockedUnlessDefenderSharesCreatureType,
@@ -1450,11 +1458,11 @@ class StaticAbilityHandler(
             is UntapDuringOtherUntapSteps,
             is com.wingedsheep.sdk.scripting.DrawDuringOtherDrawSteps,
             is UntapFilteredDuringOtherUntapSteps,
-            is UntapSelfDuringOtherUntapSteps,
             is UntapLimitPerStep,
 
             // Visibility / information (ClientStateTransformer / DrawCardPrimitive):
             is LookAtFaceDownCreatures,
+            is com.wingedsheep.sdk.scripting.MayLookAtLinkedExile,
             is LookAtTopOfLibrary,
             is OpponentsPlayWithHandsRevealed,
             is com.wingedsheep.sdk.scripting.PlayersPlayWithHandsRevealed,
@@ -1616,6 +1624,7 @@ class StaticAbilityHandler(
             is com.wingedsheep.sdk.scripting.EntersWithCounters,
             is com.wingedsheep.sdk.scripting.EntersWithDynamicCounters,
             is com.wingedsheep.sdk.scripting.EntersWithKeywords,
+            is com.wingedsheep.sdk.scripting.EntersAs,
             // "Lands you control enter untapped" (The Wandering Minstrel): a static effect
             // consulted from the battlefield against OTHER permanents as they enter.
             is com.wingedsheep.sdk.scripting.EntersUntapped,
@@ -1645,9 +1654,13 @@ class StaticAbilityHandler(
             is com.wingedsheep.sdk.scripting.CreateAdditionalToken,
             is com.wingedsheep.sdk.scripting.ReplaceTokenCreationWithToken -> true
 
+            // A printed copy that applies to *other* entrants ("nontoken creatures you control enter
+            // as a copy of enchanted creature") is read off the battlefield by GrantedEntryCopy; the
+            // classic Clone self-copy (no copyOf) is consumed once as the permanent itself enters.
+            is com.wingedsheep.sdk.scripting.EntersAsCopy -> it.copyOf != null
+
             // Entry-time replacements, consumed once as the permanent enters
             // (StackResolver / PlayLandHandler / ModalAndCloneContinuations):
-            is com.wingedsheep.sdk.scripting.EntersAsCopy,
             is com.wingedsheep.sdk.scripting.EntersTapped,
             is com.wingedsheep.sdk.scripting.EntersWithChoice,
             is com.wingedsheep.sdk.scripting.EntersWithDevour,
@@ -1696,6 +1709,11 @@ class StaticAbilityHandler(
         // Chosen subtype filters must go through Generic so resolveGenericFilter can
         // read CastChoicesComponent from the source entity
         if (filter.chosenSubtypeKey != null) {
+            return AffectsFilter.Generic(filter)
+        }
+
+        // Pinned exclusions (a resolved "other than target") are honoured only by the generic resolver.
+        if (filter.excludedEntities.isNotEmpty()) {
             return AffectsFilter.Generic(filter)
         }
 

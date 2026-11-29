@@ -55,6 +55,11 @@ data class TriggerContext(
     val triggeringBattlefieldTimestamp: Long? = null,
     val triggeringPlayerId: EntityId? = null,
     val damageAmount: Int? = null,
+    /**
+     * For a prevention rider: the damage that reached the prevention, before it prevented any —
+     * read by `WOULD_BE_DAMAGE_AMOUNT` (falls back to [damageAmount] when unset).
+     */
+    val wouldBeDamageAmount: Int? = null,
     /** Final result captured for a die-roll observer, independent of later rolls. */
     val dieResult: Int? = null,
     /** Every final result of the roll instruction behind a one-or-more-dice trigger. */
@@ -70,6 +75,13 @@ data class TriggerContext(
     val selfCastCostChoices: Map<com.wingedsheep.sdk.scripting.ChoiceSlot, Boolean>? = null,
     /** Named cost branches and repeated optional-payment counts, frozen for the source's own cast/entry triggers. */
     val selfCastAdditionalCostChoices: Map<com.wingedsheep.sdk.scripting.ChoiceSlot, Int>? = null,
+    /**
+     * The "as you cast this spell" captures (CR 601.2i) of this trigger's own source, frozen as its
+     * enters trigger is detected. The permanent's cast-choices bag is stripped if it leaves in
+     * response (CR 400.7), but the intervening "if" is rechecked on resolution (CR 603.4) and how
+     * the spell was cast is fixed — Orator of Ojutai bounced in response still draws.
+     */
+    val selfCastTimeValues: Map<String, Int>? = null,
     /** Actual payment of this trigger's own source spell; zero payment is distinct from no snapshot. */
     val selfCastManaSpent: com.wingedsheep.engine.state.components.battlefield.CastRecordComponent? = null,
     /** Last known +1/+1 counter count when the source left the battlefield */
@@ -330,6 +342,15 @@ data class TriggerContext(
      */
     val unattachedFromEntityId: EntityId? = null,
     /**
+     * For an attachment's own "enters" trigger — the permanent it entered attached to, frozen at
+     * trigger time. Resolves
+     * [com.wingedsheep.sdk.scripting.targets.EffectTarget.AttachedToTriggeringPermanent] for "when
+     * this Aura enters attached to a creature, … that creature" (Infinite Reflection): if the Aura
+     * is moved to another creature before the trigger resolves, "that creature" is still the first
+     * one (the card's ruling). `null` otherwise.
+     */
+    val enteredAttachedToEntityId: EntityId? = null,
+    /**
      * For a battlefield-departure trigger — the creature the departing permanent chose as it
      * entered, frozen off the leave event's last-known snapshot. Resolves
      * [com.wingedsheep.sdk.scripting.targets.EffectTarget.ChosenCreature] for the departed
@@ -559,10 +580,17 @@ data class TriggerContext(
                     triggeringEntityId = event.entityId,
                     triggeringPlayerId = event.controllerId
                 )
-                // Monstrosity (CR 701.37b): same shape as renown.
+                // Fight (CR 701.14): the fighter is "it" and its controller the triggering player.
+                is com.wingedsheep.engine.core.CreatureFoughtEvent -> TriggerContext(
+                    triggeringEntityId = event.creatureId,
+                    triggeringPlayerId = event.controllerId
+                )
+                // Monstrosity (CR 701.37b): same shape as renown, plus the "monstrosity X" value
+                // its triggers read as their own X (CR 701.37c — Hydra Broodmaster).
                 is com.wingedsheep.engine.core.BecameMonstrousEvent -> TriggerContext(
                     triggeringEntityId = event.entityId,
-                    triggeringPlayerId = event.controllerId
+                    triggeringPlayerId = event.controllerId,
+                    xValue = event.xValue
                 )
                 // Manifest dread (CR 701.60): the cards put into the graveyard this way are
                 // carried as capturedEntityIds, seeded into the resolving trigger's pipeline under
@@ -671,6 +699,12 @@ data class TriggerContext(
                     // object targets, exactly as before.
                     triggeringPlayerId = event.targetEntityId.takeIf { event.targetIsPlayer },
                     targetingSourceEntityId = event.sourceEntityId
+                )
+                // A library search (CR 701.23): the searcher is "that player", so a payoff on
+                // "whenever an opponent searches their library, that player …" (Ob Nixilis,
+                // Unshackled) resolves Player.TriggeringPlayer to them.
+                is com.wingedsheep.engine.core.LibrarySearchedEvent -> TriggerContext(
+                    triggeringPlayerId = event.playerId
                 )
                 is com.wingedsheep.engine.core.LibraryShuffledEvent -> TriggerContext(
                     // "…deals 2 damage to that player" — the shuffler is the triggering player.

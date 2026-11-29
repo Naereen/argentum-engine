@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.handlers.effects
 
+import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.core.CountersAddedEvent
 import com.wingedsheep.engine.state.components.stack.AdditionalEntryCounters
 import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
@@ -31,14 +32,18 @@ import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.EntersWithChoice
 import com.wingedsheep.sdk.scripting.EntersWithCounters
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.EntersWithDynamicCounters
 import com.wingedsheep.sdk.scripting.EntersWithKeywords
+import com.wingedsheep.sdk.scripting.EntersAs
+import com.wingedsheep.engine.handlers.effects.zones.CharacteristicsEntry
 import com.wingedsheep.sdk.scripting.Vanishing
 import com.wingedsheep.sdk.scripting.conditions.SourceChosenModeIs
 
 /**
  * Applies "enters with …" replacement effects (CR 614.1c) — counters
- * ([EntersWithCounters] / [EntersWithDynamicCounters]) and keywords ([EntersWithKeywords]) —
+ * ([EntersWithCounters] / [EntersWithDynamicCounters]), keywords ([EntersWithKeywords]) and added
+ * characteristics ([EntersAs]) —
  * both the entering permanent's own effects and global ones sourced from *other* battlefield
  * permanents (e.g., Gev, Scaled Scorch granting +1/+1 counters to creatures you control that
  * enter the battlefield).
@@ -254,13 +259,24 @@ object EntersWithReplacements {
                         )
                         if (!predicateEvaluator.conditions.evaluate(newState, effect.condition!!, condContext)) continue
                     }
-                    if (counterTotals != null) {
+                    // CR 122.6a — who puts them on: the controller, or (Tribute, CR 702.104a) the
+                    // opponent who chose to pay — the same opponent an `AnOpponent` entry choice asked:
+                    // the one the controller picked (recorded under ChoiceSlot.OPPONENT) when there
+                    // were several, else the only one.
+                    val placerId = when (effect.placedBy) {
+                        Player.AnOpponent -> newState.getEntity(entityId)?.chosenOpponent()
+                            ?: newState.getOpponents(controllerId).firstOrNull() ?: controllerId
+                        else -> controllerId
+                    }
+                    // Supplied-counter totals are the controller's placement; another placer's
+                    // counters are a placement of their own.
+                    if (counterTotals != null && placerId == controllerId) {
                         counterTotals[effect.counterType] = (counterTotals[effect.counterType] ?: 0) + effect.count
                         continue
                     }
                     val (afterCounters, counterEvents) = placeEntryCounters(
                         newState, entityId, effect.counterType, effect.count, controllerId, entityName,
-                        predicateEvaluator = predicateEvaluator
+                        predicateEvaluator = predicateEvaluator, placerId = placerId
                     )
                     newState = afterCounters
                     events.addAll(counterEvents)
@@ -302,6 +318,15 @@ object EntersWithReplacements {
                     val (grantState, grantEvents) = grantKeywords(newState, effect, entityId, entityName, context)
                     newState = grantState
                     events.addAll(grantEvents)
+                }
+                is EntersAs -> {
+                    // "Each other creature you control enters as …" must not change its own source.
+                    if (effect.otherOnly) continue
+                    val context = EffectContext(sourceId = entityId, controllerId = controllerId)
+                    if (effect.condition != null &&
+                        !predicateEvaluator.conditions.evaluate(newState, effect.condition!!, context)
+                    ) continue
+                    newState = CharacteristicsEntry.apply(newState, entityId, controllerId, effect.characteristics)
                 }
                 else -> { /* Other replacement effects handled elsewhere */ }
             }
@@ -365,12 +390,13 @@ object EntersWithReplacements {
         controllerId: EntityId,
         entityName: String,
         predicateEvaluator: PredicateEvaluator,
-        replacementSourceState: GameState? = null
+        replacementSourceState: GameState? = null,
+        placerId: EntityId = controllerId,
     ): Pair<GameState, List<GameEvent>> {
         val prospective = prospectiveEntryView(state, entityId, replacementSourceState)
         if (count <= 0 || !prospective.projectedState.canReceiveCounters(entityId)) return state to emptyList()
         val modifiedCount = ReplacementEffectUtils.applyCounterPlacementModifiers(
-            prospective, entityId, counterType, count, placerId = controllerId,
+            prospective, entityId, counterType, count, placerId = placerId,
             predicateEvaluator = predicateEvaluator, replacementSourceState = replacementSourceState, byEffect = true
         )
         // A modifier can cut the placement to nothing; then no counter was put on it (no event).
@@ -379,17 +405,17 @@ object EntersWithReplacements {
         var newState = state.updateEntity(entityId) { c ->
             c.with(current.withAdded(counterType, modifiedCount))
         }
-        // CR 122.6a — the entering object's controller is the one putting these counters on, so the
-        // marker records both axes and a "you've put +1/+1 counters on it this turn" filter (Kid
-        // Loki) sees a creature that *entered* with them.
+        // CR 122.6a — the entering object's controller is usually the one putting these counters on
+        // ([placerId] says otherwise for Tribute), so the marker records both axes and a "you've put
+        // +1/+1 counters on it this turn" filter (Kid Loki) sees a creature that *entered* with them.
         val (afterMark, firstThisTurn, firstOfTypeThisTurn) = DamageUtils.recordCounterPlacement(
-            newState, entityId, counterType, byController = true
+            newState, entityId, counterType, byController = placerId == controllerId, entering = true
         )
         newState = afterMark
         return newState to listOf(
             CountersAddedEvent(
                 entityId, counterType, modifiedCount, entityName, firstThisTurn, firstOfTypeThisTurn = firstOfTypeThisTurn,
-                placedBy = controllerId
+                placedBy = placerId
             )
         )
     }
@@ -639,12 +665,72 @@ object EntersWithReplacements {
                         events.addAll(grantEvents)
                         true
                     }
+                    is EntersAs -> {
+                        if (effect.selfOnly) continue
+                        if (!matchesEnterFilter(effect.appliesTo, enteringEntityId, sourceId, sourceControllerId, newState, predicateEvaluator = predicateEvaluator)) continue
+                        // The condition describes the ENTERING permanent, as on the branches above.
+                        if (effect.condition != null) {
+                            val condContext = EffectContext(
+                                sourceId = enteringEntityId,
+                                controllerId = sourceControllerId,
+                                affectedEntityId = enteringEntityId,
+                            )
+                            if (!predicateEvaluator.conditions.evaluate(newState, effect.condition!!, condContext)) continue
+                        }
+                        // The entering permanent's controller owns the change, like the rider path.
+                        newState = CharacteristicsEntry.apply(newState, enteringEntityId, enteringControllerId, effect.characteristics)
+                        true
+                    }
                     else -> false /* Other replacement effects handled elsewhere */
                 }
                 if (applied) newState = spendGrant(newState, source)
             }
         }
         return newState to events
+    }
+
+    /**
+     * Apply every [EntersAs] that will change [entityId] as it enters — its own (not `otherOnly`) and
+     * those of other battlefield permanents and durational grants (not `selfOnly`, `appliesTo`
+     * matching) — to a **scratch** state where it already stands on the battlefield. This is what
+     * pre-entry judgments ([EntryCharacteristics.projectedAsEntering]: "would a creature enter",
+     * Sunburst) read, so they see the object as it will exist (CR 614.12); the real entry applies the
+     * same effects through [applyFromDefinition] / [applyGlobal]. Never call it on live state.
+     */
+    fun applyEntersAsToScratch(
+        scratch: GameState,
+        entityId: EntityId,
+        controllerId: EntityId,
+        cardRegistry: CardRegistry,
+        predicateEvaluator: PredicateEvaluator,
+    ): GameState {
+        var newState = scratch
+        val cardDef = scratch.getEntity(entityId)?.get<CardComponent>()
+            ?.let { cardRegistry.getCard(it.cardDefinitionId) }
+        cardDef?.script?.replacementEffects?.filterIsInstance<EntersAs>()?.forEach { effect ->
+            if (effect.otherOnly || Zone.BATTLEFIELD !in effect.activeZones) return@forEach
+            val context = EffectContext(sourceId = entityId, controllerId = controllerId)
+            if (effect.condition != null && !predicateEvaluator.conditions.evaluate(newState, effect.condition!!, context)) return@forEach
+            newState = CharacteristicsEntry.apply(newState, entityId, controllerId, effect.characteristics)
+        }
+        val sources = scratch.getBattlefield().filter { it != entityId }.flatMap { sourceId ->
+            val sourceController = scratch.getEntity(sourceId)?.get<ControllerComponent>()?.playerId
+                ?: return@flatMap emptyList()
+            scratch.activeReplacementSource(sourceId)?.replacementEffects.orEmpty()
+                .filterIsInstance<EntersAs>().map { Triple(sourceId, sourceController, it) }
+        } + scratch.grantedReplacementEffects.mapNotNull { grant ->
+            (grant.replacement as? EntersAs)?.let { Triple(grant.entityId, grant.controllerId, it) }
+        }
+        for ((sourceId, sourceController, effect) in sources) {
+            if (effect.selfOnly || Zone.BATTLEFIELD !in effect.activeZones) continue
+            if (!matchesEnterFilter(effect.appliesTo, entityId, sourceId, sourceController, newState, predicateEvaluator)) continue
+            if (effect.condition != null) {
+                val context = EffectContext(sourceId = entityId, controllerId = sourceController, affectedEntityId = entityId)
+                if (!predicateEvaluator.conditions.evaluate(newState, effect.condition!!, context)) continue
+            }
+            newState = CharacteristicsEntry.apply(newState, entityId, controllerId, effect.characteristics)
+        }
+        return newState
     }
 
     /**

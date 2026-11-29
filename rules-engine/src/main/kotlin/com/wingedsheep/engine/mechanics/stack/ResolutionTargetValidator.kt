@@ -118,7 +118,8 @@ internal class ResolutionTargetValidator(
                     )
 
                     is ChosenTarget.Card -> isCardTargetLegal(
-                        state, projected, index, target, targets, targetRequirements, controllerId, predicateContext
+                        state, projected, index, target, targets, targetRequirements, controllerId,
+                        sourceId, targetingSourceType, predicateContext
                     )
 
                     is ChosenTarget.Spell -> {
@@ -333,7 +334,9 @@ internal class ResolutionTargetValidator(
         }
 
         // CardsInZonesCantBeTargeted over the battlefield (Tomik) arriving after targeting (CR 608.2b).
-        if (UntargetableByRules.zoneLockError(state, target.entityId, controllerId, predicateEvaluator) != null) return false
+        if (UntargetableByRules.zoneLockError(
+                state, target.entityId, controllerId, predicateEvaluator, sourceId, targetingSourceType
+            ) != null) return false
 
         val entityController = projected.getController(target.entityId)
             ?: state.getEntity(target.entityId)?.get<ControllerComponent>()?.playerId
@@ -465,6 +468,12 @@ internal class ResolutionTargetValidator(
                     return false
                 }
             }
+            // "From creatures your opponents control" (Crypsis): the type plus an opponent controller.
+            val sourceController = (if (projectedTypes.isNotEmpty()) projected.getController(sourceId) else null) ?: controllerId
+            if (com.wingedsheep.engine.mechanics.targeting.OpponentCardTypeProtection.matchedType(
+                    state, projected, target.entityId, sourceCardTypes, sourceController
+                ) != null
+            ) return false
             // Protection from a subtype or supertype, optionally narrowed to a card type
             // ("protection from God creatures").
             val sourceSupertypes = if (projectedTypes.isNotEmpty()) projected.getSupertypes(sourceId)
@@ -503,11 +512,15 @@ internal class ResolutionTargetValidator(
         targets: List<ChosenTarget>,
         targetRequirements: List<TargetRequirement>,
         controllerId: EntityId,
+        sourceId: EntityId?,
+        targetingSourceType: TargetingSourceType,
         predicateContext: PredicateContext
     ): Boolean {
         if (target.cardId !in state.getZone(ZoneKey(target.ownerId, target.zone))) return false
         // CardsInZonesCantBeTargeted (Ground Seal) entering after the target was chosen (CR 608.2b).
-        if (UntargetableByRules.zoneLockError(state, target.cardId, controllerId, predicateEvaluator) != null) return false
+        if (UntargetableByRules.zoneLockError(
+                state, target.cardId, controllerId, predicateEvaluator, sourceId, targetingSourceType
+            ) != null) return false
         val filter = extractTargetFilter(getRequirementForTargetIndex(index, targetRequirements)) ?: return true
         val cardContext = predicateContext.copy(
             ownerId = target.ownerId,

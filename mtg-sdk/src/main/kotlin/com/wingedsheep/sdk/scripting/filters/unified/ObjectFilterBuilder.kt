@@ -558,6 +558,23 @@ interface ObjectFilterBuilder<out Self> {
         withCardPredicate(CardPredicate.Not(CardPredicate.SharesNameWithYourCard(filter, excludeSelf = another)))
 
     /**
+     * Must **not** have the same name as any permanent matching [filter] attached to [host] — "a
+     * Curse card that doesn't have the same name as a Curse attached to enchanted player" (Curse of
+     * Misfortunes). `Not` over [CardPredicate.SharesNameWithAttachment].
+     */
+    fun nameNotSharedWithAttachmentOf(host: EffectTarget, filter: GameObjectFilter) =
+        withCardPredicate(CardPredicate.Not(CardPredicate.SharesNameWithAttachment(host, filter)))
+
+    /**
+     * Must share **at least one** creature type with a permanent the evaluating player controls
+     * matching [filter] (Descendants' Path: "a creature card that shares a creature type with a
+     * creature you control"). `Not` over [CardPredicate.DoesNotShareCreatureTypeWithPermanentYouControl];
+     * a Changeling card has every creature type in every zone (CR 702.73a).
+     */
+    fun sharingCreatureTypeWithPermanentYouControl(filter: GameObjectFilter) =
+        withCardPredicate(CardPredicate.Not(CardPredicate.DoesNotShareCreatureTypeWithPermanentYouControl(filter)))
+
+    /**
      * Must share **no** creature type with any permanent the evaluating player controls matching
      * [filter] (Radagast the Brown: "a creature card that doesn't share a creature type with a
      * creature you control").
@@ -1002,6 +1019,14 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun attachedTo(hostFilter: GameObjectFilter) = withStatePredicate(StatePredicate.AttachedTo(hostFilter))
 
+    /**
+     * Must have at least one permanent attached that matches [attachmentFilter] — the inverse of
+     * [attachedTo]. Chains through an attachment: `Creature.hasAttached(Any.attachedToBySource())`
+     * is "the creature the permanent this source enchants is attached to" (Artificer's Hex).
+     * See [StatePredicate.HasAttached].
+     */
+    fun hasAttached(attachmentFilter: GameObjectFilter) = withStatePredicate(StatePredicate.HasAttached(attachmentFilter))
+
     /** Must be attacking or blocking */
     fun attackingOrBlocking() =
         withStatePredicate(StatePredicate.Or(listOf(StatePredicate.IsAttacking, StatePredicate.IsBlocking)))
@@ -1165,6 +1190,19 @@ interface ObjectFilterBuilder<out Self> {
     fun unpaired() = withStatePredicate(StatePredicate.Not(StatePredicate.IsPaired))
 
     /**
+     * Must be soulbond-paired with a creature matching [partner] — "unless it's paired with a
+     * creature with soulbond" (Flowering Lumberknot). See [StatePredicate.IsPairedWith].
+     */
+    fun pairedWith(partner: GameObjectFilter) = withStatePredicate(StatePredicate.IsPairedWith(partner))
+
+    /**
+     * Must be soulbond-paired with the creature [reference] names — "the creature paired with the
+     * target creature" (Joint Assault, its `target(...)` handle).
+     */
+    fun pairedWith(reference: EffectTarget.SingleEntity) =
+        pairedWith(GameObjectFilter.Any.withStatePredicate(StatePredicate.IsEntity(reference)))
+
+    /**
      * Must have blocked, or been blocked by, a creature matching [partner] this turn — as that
      * creature stood when the block was declared: "target creature that blocked or was blocked by a
      * legendary creature this turn" (You Cannot Pass!, `Creature.legendary()`), "… by a Zombie this
@@ -1264,6 +1302,13 @@ interface ObjectFilterBuilder<out Self> {
      * stack wasn't cast (CR 707.10). See [StatePredicate.WasCast].
      */
     fun cast(fromZone: Zone? = null) = withStatePredicate(StatePredicate.WasCast(fromZone))
+
+    /**
+     * Must be a spell on the stack that was the [n]th spell cast this turn, counting every player's
+     * spells — Second Guess's "target spell that's the second spell cast this turn" is
+     * `TargetFilter.SpellOnStack.nthSpellCastThisTurn(2)`. See [StatePredicate.WasCast].
+     */
+    fun nthSpellCastThisTurn(n: Int) = withStatePredicate(StatePredicate.WasCast(nthSpellThisTurn = n))
 
     /**
      * Must be a spell on the stack that was *not* cast — not from [fromZone] when set, not at all

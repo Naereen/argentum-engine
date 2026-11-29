@@ -14,6 +14,7 @@ import com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent
 import com.wingedsheep.engine.state.components.battlefield.ChoiceValue
 import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.effects.AddColorlessManaEffect
+import com.wingedsheep.sdk.scripting.effects.AddDynamicManaEffect
 import com.wingedsheep.sdk.scripting.effects.AddCountersEffect
 import com.wingedsheep.sdk.scripting.effects.AddDynamicCountersEffect
 import com.wingedsheep.sdk.scripting.effects.AddManaEffect
@@ -150,6 +151,9 @@ class CreateDelayedTriggerExecutor(
         val watchedRecipientId = effect.watchedRecipient?.let {
             context.resolvePlayerTarget(it, state) ?: context.resolveTarget(it)
         }
+        // A permanent recipient is watched as the object it is now (CR 400.7); a player has no
+        // object identity to follow.
+        val watchedRecipientObject = watchedRecipientId?.takeIf { it !in state.turnOrder }?.let(state::objectRef)
 
         // For step-based delayed triggers that restrict to a specific player's turn (e.g.
         // Nafs Asp's "at the beginning of their next draw step"): resolve the player target
@@ -241,6 +245,7 @@ class CreateDelayedTriggerExecutor(
             watchedEntityId = watchedEntityId,
             watchedObject = watchedObject,
             watchedRecipientId = watchedRecipientId,
+            watchedRecipientObject = watchedRecipientObject,
             expiry = expiry,
             expiryPlayerId = expiryPlayerId,
             expiresAfterTurn = expiryPlayerId?.let { state.turnNumber + 1 },
@@ -394,6 +399,7 @@ class CreateDelayedTriggerExecutor(
     private fun readsPipeline(amount: DynamicAmount, stored: Set<String>): Boolean = when (amount) {
         is DynamicAmount.DistinctEntitiesInCollections -> amount.collections.any { it in stored }
         is DynamicAmount.DistinctCardTypesInCollections -> amount.collections.any { it in stored }
+        is DynamicAmount.DistinctNamesInCollections -> amount.collections.any { it in stored }
         is DynamicAmount.ManaValueSumOfCollection -> amount.collectionName in stored
         // "<collection>_count" is a collection read like the ones above; a plain name is a stored number.
         is DynamicAmount.VariableReference ->
@@ -459,6 +465,7 @@ class CreateDelayedTriggerExecutor(
         DynamicAmount.StationCharge,
         is DynamicAmount.SubtypeEnteredUnderControlThisTurn,
         is DynamicAmount.CardTypeEnteredUnderControlThisTurn,
+        is DynamicAmount.CardTypeEnteredUnderControlLastTurn,
         is DynamicAmount.CreaturesWithSubtypeDiedThisTurn,
         DynamicAmount.TotalManaSpent,
         DynamicAmount.TotalPowerSacrificedThisWay,
@@ -640,8 +647,11 @@ class CreateDelayedTriggerExecutor(
                 val resolvedId = boundObjectId(effect.target, context, state, bound, lateBoundTriggering)
                 if (resolvedId != null) effect.copy(target = EffectTarget.SpecificEntity(resolvedId)) else effect
             }
+            // "Put two +1/+1 counters on it at the beginning of the next end step" (Foe-Razer
+            // Regent): bound like the effects above, so a creature that left the battlefield (died,
+            // flickered) by the time the trigger fires gets nothing (CR 400.7).
             is AddCountersEffect -> {
-                val resolvedId = bakedId(effect.target, context)
+                val resolvedId = boundObjectId(effect.target, context, state, bound, lateBoundTriggering)
                 if (resolvedId != null) effect.copy(target = EffectTarget.SpecificEntity(resolvedId)) else effect
             }
             // Same as AddCountersEffect, plus: the count is context-derived, and the context that
@@ -649,7 +659,7 @@ class CreateDelayedTriggerExecutor(
             // "return it with one fewer revival counter" from its *dies* trigger — the last-known
             // counter snapshot lives on that trigger's context only — so snapshot the amount NOW.
             is AddDynamicCountersEffect -> {
-                val resolvedId = bakedId(effect.target, context)
+                val resolvedId = boundObjectId(effect.target, context, state, bound, lateBoundTriggering)
                 effect.copy(
                     target = if (resolvedId != null) EffectTarget.SpecificEntity(resolvedId) else effect.target,
                     amount = snapshotAmount(effect.amount, context, state)
@@ -690,6 +700,12 @@ class CreateDelayedTriggerExecutor(
             is AddColorlessManaEffect -> {
                 val snapshot = snapshotAmount(effect.amount, context, state)
                 if (snapshot !== effect.amount) effect.copy(amount = snapshot) else effect
+            }
+            // "Add X mana in any combination of colors, where X is that spell's mana value"
+            // (Plasm Capture): the same read-it-now rule as the two above.
+            is AddDynamicManaEffect -> {
+                val snapshot = snapshotAmount(effect.amountSource, context, state)
+                if (snapshot !== effect.amountSource) effect.copy(amountSource = snapshot) else effect
             }
             // "At the beginning of the next upkeep, create a 4/4 … token **for each creature
             // returned to your hand this way**" (The Eagles Are Coming!). The count reads the

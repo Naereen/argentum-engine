@@ -8,6 +8,7 @@ import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.conditions.CollectionContainsMatch
 import com.wingedsheep.sdk.scripting.conditions.Condition
 import com.wingedsheep.sdk.scripting.effects.CaptureControllersEffect
+import com.wingedsheep.sdk.scripting.effects.ShufflePileEffect
 import com.wingedsheep.sdk.scripting.effects.CategoryPickPurpose
 import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CardOrder
@@ -708,19 +709,24 @@ class PipelineBuilder private constructor(private val shared: Shared) {
      * categories. Returns the collection of everyone's picks; feed it to [exclude] for "the rest",
      * or — with [purpose] [CategoryPickPurpose.SACRIFICE] — straight to [sacrifice] for a
      * per-category edict ("sacrifices an artifact creature and a nonartifact creature").
+     * [distinctPicks] makes each permanent answer only one category and forces as many picks as the
+     * board allows — the overlapping-category edict ("sacrifices an artifact, a creature, an
+     * enchantment, a land, and a planeswalker", Release).
      */
     fun chooseOnePerCategory(
         from: CollectionSlot,
         categories: List<GameObjectFilter>,
         name: String? = null,
-        purpose: CategoryPickPurpose = CategoryPickPurpose.KEEP
+        purpose: CategoryPickPurpose = CategoryPickPurpose.KEEP,
+        distinctPicks: Boolean = false
     ): CollectionSlot {
         val slot = CollectionSlot(slotKey(if (purpose == CategoryPickPurpose.KEEP) "kept" else "picked", nextIndex(), name))
         steps += ChooseOnePerCategoryEffect(
             from = from.key,
             categories = categories,
             storeAs = slot.key,
-            purpose = purpose
+            purpose = purpose,
+            distinctPicks = distinctPicks
         )
         return slot
     }
@@ -802,6 +808,19 @@ class PipelineBuilder private constructor(private val shared: Shared) {
      */
     fun exclude(from: CollectionSlot, minus: CollectionSlot, name: String? = null): CollectionSlot =
         filter(from, CollectionFilter.ExcludeOtherCollection(minus.key), name = name)
+
+    /**
+     * Put the cards of every collection in [from] together into one pile and shuffle it
+     * ([ShufflePileEffect]) — "exile it and the top card of your library in a face-down pile,
+     * shuffle that pile". Face-down cards in the pile get fresh identities, so nobody can tell
+     * afterwards which one went in where.
+     */
+    fun shufflePile(from: List<CollectionSlot>, name: String? = null): CollectionSlot {
+        require(from.isNotEmpty()) { "shufflePile needs at least one collection" }
+        val slot = CollectionSlot(slotKey("pile", nextIndex(), name))
+        steps += ShufflePileEffect(from = from.map { it.key }, storeAs = slot.key)
+        return slot
+    }
 
     // =========================================================================
     // Capture / store
@@ -979,7 +998,20 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         steps += RevealCollectionEffect(from = from.key, revealToSelf = revealToSelf, fromZone = fromZone, toZone = toZone)
     }
 
-    /** A player picks one of two piles; both are re-stored as chosen/other ([ChoosePileEffect]). */
+    /**
+     * Turn every face-down exiled card in [from] face up where it is, revealing it to all players
+     * ([RevealCollectionEffect.turnFaceUp]) — "turn face up all cards exiled with ~".
+     */
+    fun turnFaceUp(from: CollectionSlot) {
+        nextIndex()
+        steps += RevealCollectionEffect(from = from.key, turnFaceUp = true)
+    }
+
+    /**
+     * A player picks one of two (or, with [additionalPiles], more) piles; the pick is re-stored as
+     * chosen and every other pile, merged, as other ([ChoosePileEffect]). [atRandom] has the engine
+     * pick uniformly instead — "chooses one of their piles at random".
+     */
     fun choosePile(
         pileA: CollectionSlot,
         pileB: CollectionSlot,
@@ -988,7 +1020,10 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         chooser: Chooser = Chooser.Controller,
         prompt: String? = null,
         chosenName: String? = null,
-        otherName: String? = null
+        otherName: String? = null,
+        additionalPiles: List<CollectionSlot> = emptyList(),
+        additionalPileLabels: List<String> = additionalPiles.indices.map { "Pile ${it + 3}" },
+        atRandom: Boolean = false
     ): PileSlots {
         val index = nextIndex()
         val chosen = CollectionSlot(slotKey("chosenPile", index, chosenName))
@@ -1001,7 +1036,10 @@ class PipelineBuilder private constructor(private val shared: Shared) {
             chooser = chooser,
             storeChosenAs = chosen.key,
             storeOtherAs = other.key,
-            prompt = prompt
+            prompt = prompt,
+            additionalPiles = additionalPiles.map { it.key },
+            additionalPileLabels = additionalPileLabels,
+            atRandom = atRandom
         )
         return PileSlots(chosen, other)
     }

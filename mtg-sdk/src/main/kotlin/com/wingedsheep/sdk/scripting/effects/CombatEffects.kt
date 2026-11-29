@@ -73,14 +73,24 @@ sealed interface PreventionSourceFilter {
     data class Chosen(val eligible: GameObjectFilter = GameObjectFilter.Any) : PreventionSourceFilter
 
     /**
-     * Only damage dealt by the effect's own source — "~ deals 2 damage to that player. Prevent X of
-     * that damage" (Power Leak). Bound to the source's id at resolution, so it is the *object* that
-     * is covered (CR 400.7), not anything matching it. Needs `nextInstanceOnly` and a single
-     * recipient: the shield covers just the next instance from this source and is spent by it, so a
-     * paid amount larger than that instance never lingers to soften later damage.
+     * Only damage dealt by the one object [source] names, bound to that object's id at resolution
+     * — so it is the *object* that is covered (CR 400.7: once it changes zones it is a new object
+     * the shield never sees), not anything matching it. Two readings, both on a single recipient
+     * ([PreventDamageEffect.target], `direction = ToTarget`):
+     * - all damage from it for the shield's duration — "prevent all damage that would be dealt to
+     *   this creature by target creature this turn" (Stonewise Fortifier: `source =
+     *   ContextTarget(0)`, `target = Self`);
+     * - with `nextInstanceOnly`, just the next instance from it, capped at an `amount` when one is
+     *   given and spent by that instance either way — "~ deals 2 damage to that player. Prevent X
+     *   of that damage" (Power Leak: `source = Self`), so a paid surplus never lingers.
+     *
+     * The [Chosen] cousin picks the object at resolution instead of reading it off a target or
+     * the ability's source; [Matching] re-judges every source by a filter. Any other shape (a
+     * group, a reaction, halving) fails at resolution. Resolves to nothing — no shield — when
+     * [source] names no object.
      */
-    @SerialName("PreventFromThisSource") @Serializable
-    data object ThisSource : PreventionSourceFilter
+    @SerialName("PreventFromSpecific") @Serializable
+    data class Specific(val source: EffectTarget) : PreventionSourceFilter
 
     /**
      * Only damage that a spell or ability targeting the recipient would cause a source to deal —
@@ -187,7 +197,7 @@ data class PreventDamageEffect(
      * of Solace). When false (default), an amount-less chosen-source shield prevents **all** damage
      * from that source for its [duration] (Samite Ministration). This is orthogonal to which
      * sources are covered ([sourceFilter]) — set it explicitly rather than inferring it from the
-     * filter. With [PreventionSourceFilter.ThisSource] an [amount] caps what the single instance
+     * filter. With [PreventionSourceFilter.Specific] an [amount] caps what the single instance
      * loses ("prevent X of that damage" — Power Leak); the shield is spent by that instance either way.
      */
     val nextInstanceOnly: Boolean = false,
@@ -261,7 +271,7 @@ data class PreventDamageEffect(
             }
             is PreventionSourceFilter.Matching ->
                 append(" by ${sourceFilter.filter.description.replaceFirstChar { it.lowercase() }}")
-            PreventionSourceFilter.ThisSource -> append(" by this source")
+            is PreventionSourceFilter.Specific -> append(" by ${sourceFilter.source.description}")
             PreventionSourceFilter.TargetingRecipient -> append(" by spells or abilities that target it")
         }
         append(" this turn")
@@ -291,7 +301,7 @@ data class PreventDamageEffect(
                 val newObjFilter = sourceFilter.eligible.applyTextReplacement(replacer)
                 if (newObjFilter !== sourceFilter.eligible) PreventionSourceFilter.Chosen(newObjFilter) else sourceFilter
             }
-            PreventionSourceFilter.AnySource, PreventionSourceFilter.ThisSource,
+            PreventionSourceFilter.AnySource, is PreventionSourceFilter.Specific,
             PreventionSourceFilter.TargetingRecipient -> sourceFilter
         }
         val newOnPrevented = onPrevented?.applyTextReplacement(replacer)
@@ -567,7 +577,7 @@ data class CantBlockGroupEffect(
  * opponents control block this turn if able".
  *
  * The durational, group-wide counterpart of the printed [com.wingedsheep.sdk.scripting.MustBlock]
- * static (Grand Melee), and the group sibling of [MarkMustBlockThisTurnEffect], which marks one
+ * static (Grand Melee), and the group sibling of [MarkMustBlockEffect], which marks one
  * creature and never reaches a later one. A rule-modifying effect, so — like [CantBlockGroupEffect]
  * — it binds every creature matching [filter] when blockers are declared, including ones that
  * arrived after it resolved (Rule 611.2c). "You" in [filter] is the effect's controller, fixed when
@@ -745,7 +755,8 @@ data class RemoveFromCombatEffect(
  * planeswalker or battle, another player) breaks the requirement; if it can't attack that defender
  * at all (the player has left the game, the planeswalker has left the battlefield or stopped being
  * a planeswalker, a "can't attack you" effect protects them), it is under no requirement and may
- * attack anyone or not attack. [MustAttackWindow.ControllersNextCombat] takes no defender.
+ * attack anyone or not attack. [MustAttackWindow.ControllersNextCombat] and
+ * [MustAttackWindow.ThisCombat] take no defender.
  *
  * @property target The creature to mark (typically EffectTarget.IterationEntity within ForEachInGroup)
  * @property window How long the requirement binds — see [MustAttackWindow].
@@ -760,8 +771,8 @@ data class MarkMustAttackEffect(
     val defender: EffectTarget? = null
 ) : Effect {
     init {
-        require(defender == null || window != MustAttackWindow.ControllersNextCombat) {
-            "MarkMustAttackEffect names no defender for MustAttackWindow.ControllersNextCombat"
+        require(defender == null || (window != MustAttackWindow.ControllersNextCombat && window != MustAttackWindow.ThisCombat)) {
+            "MarkMustAttackEffect names no defender for MustAttackWindow.$window"
         }
     }
 
@@ -777,6 +788,12 @@ data class MarkMustAttackEffect(
 enum class MustAttackWindow(val phrase: String) {
     /** Every combat of the current turn; gone in the cleanup step. */
     ThisTurn("this turn"),
+
+    /**
+     * Only the combat phase in progress ("attacks this combat if able", Boros Battleshaper); gone
+     * when that combat phase ends, so an extra combat phase later in the turn is not bound.
+     */
+    ThisCombat("this combat"),
 
     /**
      * The next combat phase of the creature's controller — the one in progress counts only if
@@ -795,12 +812,14 @@ enum class MustAttackWindow(val phrase: String) {
 }
 
 /**
- * Mark a creature as "blocks this turn if able" (Culvert Ambusher).
+ * Mark a creature as required to block if able for [duration] — "target creature blocks this turn
+ * if able" (Culvert Ambusher, [Duration.EndOfTurn]) or "… blocks this combat if able" (Boros
+ * Battleshaper, [Duration.EndOfCombat], which an extra combat phase later in the turn doesn't inherit).
  *
  * The blocking mirror of [MarkMustAttackEffect], and the *unrestricted* sibling of
  * [ForceBlockEffect]: this requires the creature to block **some** attacker, not a named one, and
  * the ability's source need not be attacking (or even be a creature). It is the one-shot,
- * turn-scoped form of the static [com.wingedsheep.sdk.scripting.MustBlock] (Grand Melee) — both
+ * per-object form of the static [com.wingedsheep.sdk.scripting.MustBlock] (Grand Melee) — both
  * project the same "must block" requirement that the block-declaration validator enforces.
  *
  * Only a *requirement*, never a guarantee (CR 509.1c): a creature that is tapped, that can't block,
@@ -808,13 +827,21 @@ enum class MustAttackWindow(val phrase: String) {
  * to pay a cost associated with blocking.
  *
  * @property target The creature to mark (typically `EffectTarget.ContextTarget(0)` — the ability's target)
+ * @property duration How long the requirement binds.
  */
-@SerialName("MarkMustBlockThisTurn")
+@SerialName("MarkMustBlock")
 @Serializable
-data class MarkMustBlockThisTurnEffect(
-    val target: EffectTarget = EffectTarget.ContextTarget(0)
+data class MarkMustBlockEffect(
+    val target: EffectTarget = EffectTarget.ContextTarget(0),
+    val duration: Duration = Duration.EndOfTurn
 ) : Effect {
-    override val description: String = "${target.description} blocks this turn if able"
+    override val description: String = "${target.description} blocks ${
+        when (duration) {
+            Duration.EndOfTurn -> "this turn"
+            Duration.EndOfCombat -> "this combat"
+            else -> duration.description
+        }
+    } if able"
 }
 
 /**

@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.handlers.effects.damage
 
+import com.wingedsheep.engine.state.components.stack.ChosenTarget
+import com.wingedsheep.engine.handlers.CapturedObjectBinding
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
@@ -21,6 +23,7 @@ import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.*
 import com.wingedsheep.sdk.scripting.events.DamageType
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.RedirectScope
 import kotlinx.serialization.Serializable
@@ -97,8 +100,21 @@ object DamageReplacementChain {
                     val (gained, event) = DamageUtils.gainLife(working, controller, amount, predicateEvaluator = zones.predicateEvaluator)
                     working = gained; event?.let(events::add)
                 }
-                EffectResult.success(working, events)
+                EffectResult.success(working, markInstruction(events, context?.continuesDamageInstruction == true))
             }
+        }
+    }
+
+    /**
+     * One call is one damage instruction: every damage event after the first continues it, and
+     * the first continues the previous instruction when the caller says so (an adjacent damage
+     * effect of the same sentence — see `EffectContext.continuesDamageInstruction`).
+     */
+    private fun markInstruction(events: List<GameEvent>, continuesPrevious: Boolean): List<GameEvent> {
+        var first = true
+        return events.map { event ->
+            if (event !is DamageDealtEvent) event
+            else event.copy(continuesInstruction = !first || continuesPrevious).also { first = false }
         }
     }
 
@@ -397,7 +413,11 @@ object DamageReplacementChain {
                 DamageUtils.damageSourceController(state, projected, source, sourceSnapshot = d.sourceSnapshot)?.let { from ->
                     projected.getController(d.targetId)?.let { state.isOpponentOf(from, it) }
                 } == true
-            if (color || quality || type || opponent || SourceKindProtection.isProtectedFromObject(viewState, d.targetId, source, d.sourceSnapshot) ||
+            val opponentType = OpponentCardTypeProtection.matchedType(
+                state, projected, d.targetId, types,
+                DamageUtils.damageSourceController(state, projected, source, sourceSnapshot = d.sourceSnapshot)
+            ) != null
+            if (color || quality || type || opponent || opponentType || SourceKindProtection.isProtectedFromObject(viewState, d.targetId, source, d.sourceSnapshot) ||
                 PlayerProtectionRules.isProtectedFromSource(viewState, d.targetId, source, casterId = null, predicateEvaluator = evaluator, sourceSnapshot = d.sourceSnapshot)) {
                 prevent("protection:${d.targetId}", "Protection — prevent all damage", d.targetId)
             }
@@ -444,17 +464,18 @@ object DamageReplacementChain {
                         if (d.amount < minimum) amount(key, "$hostName — raise damage to $minimum", host, minimum)
                     }
                     is PreventDamage -> if (!disabled || effect.onPrevented != null) {
+                        val preventN = effect.amount?.let { evaluator.amounts.evaluate(viewState, it, context, projected).coerceAtLeast(0) }
                         val prevented = when {
                             disabled -> 0
                             effect.allBut != null -> (d.amount - effect.allBut!!).coerceAtLeast(0)
                             effect.half -> if (effect.roundUp) (d.amount + 1) / 2 else d.amount / 2
-                            effect.amount == null -> d.amount
-                            else -> minOf(d.amount, effect.amount!!)
+                            preventN == null -> d.amount
+                            else -> minOf(d.amount, preventN)
                         }
                         out += Candidate(key, "$hostName — prevent $prevented damage", host,
                             commute = if (effect.amount == null && !effect.half && effect.allBut == null && effect.onPrevented == null) "prevent-all" else null) {
                             val next = if (effect.onPrevented == null || prevented == 0 && !disabled) state else state.copy(pendingReplacementRiders = state.pendingReplacementRiders +
-                                PendingReplacementRider(effect.onPrevented!!, host, controller, d.targetId, amount = prevented))
+                                PendingReplacementRider(effect.onPrevented!!, host, controller, d.targetId, amount = prevented, wouldBeAmount = d.amount))
                             Step(next, listOf(d.copy(amount = d.amount - prevented)))
                         }
                     }
@@ -470,8 +491,13 @@ object DamageReplacementChain {
                             Step(state, emptyList(), results = listOf(DeferredResult(d, host, controller, effect)))
                         }
                     }
-                    is ReplaceDamageWithMill -> out += Candidate(key, "$hostName — prevent damage and mill", host) {
-                        Step(state, if (disabled) listOf(d) else emptyList(), results = listOf(DeferredResult(d.copy(cantBePrevented = disabled), host, controller, effect)))
+                    is ReplaceDamageWithMill -> if (effect.miller != Player.TriggeringPlayer || d.targetId in state.turnOrder) {
+                        // An "instead" replacement (prevents = false) isn't prevention: it replaces
+                        // unpreventable damage too.
+                        val dealtAnyway = disabled && effect.prevents
+                        out += Candidate(key, if (effect.prevents) "$hostName — prevent damage and mill" else "$hostName — mill instead of damage", host) {
+                            Step(state, if (dealtAnyway) listOf(d) else emptyList(), results = listOf(DeferredResult(d.copy(cantBePrevented = dealtAnyway), host, controller, effect)))
+                        }
                     }
                     is PreventDamageByRemovingCounter -> {
                         val present = state.getEntity(d.targetId)?.get<CountersComponent>()?.getCount(effect.counterType) ?: 0
@@ -533,6 +559,23 @@ object DamageReplacementChain {
                 evaluator.matchesSnapshot(viewState, it, filter, PredicateContext(controllerId = floating.controllerId, sourceId = floating.sourceId), zone = com.wingedsheep.sdk.core.Zone.BATTLEFIELD)
             } ?: evaluator.matches(viewState, projected, d.sourceId, filter,
                 PredicateContext(controllerId = floating.controllerId, sourceId = floating.sourceId)))
+        // A shield keyed to one source covers that *object* (CR 400.7): once the source has left
+        // and returned it is a new object the shield never saw. The damage's own identity (its
+        // source as it last existed, for a departed source) is compared with the one the shield
+        // recorded; either side unknown falls back to the id.
+        fun fromShieldSource(floating: ActiveFloatingEffect, sourceId: EntityId): Boolean {
+            if (d.sourceId != sourceId) return false
+            val shieldRef = floating.referencedObjects.firstOrNull { it.entityId == sourceId } ?: return true
+            val damageRef = d.sourceRef ?: state.objectRef(sourceId) ?: return true
+            return damageRef == shieldRef
+        }
+        // A "prevent the next N" shield covers its affected entities, or — as a shared pool — every
+        // recipient in its group, judged now with the shield's controller as "you".
+        fun coversNext(floating: ActiveFloatingEffect, mod: SerializableModification.PreventNextDamage, recipient: EntityId): Boolean =
+            if (!mod.isGroupShield) recipient in floating.effect.affectedEntities
+            else mod.groupIncludesController && recipient == floating.controllerId ||
+                mod.recipientGroup != null && recipient in state.getBattlefield() &&
+                evaluator.matches(viewState, projected, recipient, mod.recipientGroup!!, PredicateContext(controllerId = floating.controllerId))
         fun replace(floating: ActiveFloatingEffect, replacement: SerializableModification?): GameState = state.copy(
             floatingEffects = state.floatingEffects.mapNotNull { old ->
                 if (old.id != floating.id) old else replacement?.let { old.copy(effect = old.effect.copy(modification = it)) }
@@ -545,13 +588,17 @@ object DamageReplacementChain {
             fun amount(label: String, next: Int, commute: String? = null) {
                 out += Candidate(key, "$hostName — $label", floating.sourceId, commute) { Step(state, listOf(d.copy(amount = next.coerceAtLeast(0)))) }
             }
-            fun preventAll(label: String = "prevent all damage", gainTo: EntityId? = null, consume: Boolean = false, onPrevented: Effect? = null) {
+            fun preventAll(label: String = "prevent all damage", gainTo: EntityId? = null, consume: Boolean = false, onPrevented: Effect? = null,
+                           riderTargets: List<ChosenTarget> = emptyList(),
+                           riderNamedTargets: Map<String, ChosenTarget> = emptyMap(),
+                           riderBound: List<CapturedObjectBinding> = emptyList()) {
                 if (disabled) {
                     // CR 615.12: the prevention is still applied to unpreventable damage — it prevents
                     // nothing, but its additional effects take place ("for each 1 damage prevented").
                     if (onPrevented != null) out += Candidate(key, "$hostName — damage can't be prevented", floating.sourceId) {
                         Step(state.copy(pendingReplacementRiders = state.pendingReplacementRiders +
-                            PendingReplacementRider(onPrevented, floating.sourceId ?: floating.controllerId, floating.controllerId, d.targetId, amount = 0)),
+                            PendingReplacementRider(onPrevented, floating.sourceId ?: floating.controllerId, floating.controllerId, d.targetId, amount = 0, wouldBeAmount = d.amount,
+                                targets = riderTargets, namedTargets = riderNamedTargets, boundObjects = riderBound)),
                             listOf(d))
                     }
                     return
@@ -562,7 +609,8 @@ object DamageReplacementChain {
                     // The rest of the shield ("for each 1 damage prevented this way …") is owed once
                     // per application, with what that application prevented.
                     val next = if (onPrevented == null || d.amount <= 0) base else base.copy(pendingReplacementRiders = base.pendingReplacementRiders +
-                        PendingReplacementRider(onPrevented, floating.sourceId ?: floating.controllerId, floating.controllerId, d.targetId, amount = d.amount))
+                        PendingReplacementRider(onPrevented, floating.sourceId ?: floating.controllerId, floating.controllerId, d.targetId, amount = d.amount,
+                            targets = riderTargets, namedTargets = riderNamedTargets, boundObjects = riderBound))
                     Step(next, emptyList(), gains = if (gainTo == null) emptyMap() else mapOf(gainTo to d.amount))
                 }
             }
@@ -575,19 +623,20 @@ object DamageReplacementChain {
                 is SerializableModification.DoubleDamageToPlayer -> if (d.targetId == mod.playerId || projected.getController(d.targetId) == mod.playerId) {
                     amount("double damage (${d.amount * 2})", d.amount * 2, "multiply")
                 }
-                is SerializableModification.PreventNextDamage -> if (!disabled && targetMatches &&
+                is SerializableModification.PreventNextDamage -> if (!disabled && coversNext(floating, mod, d.targetId) &&
                     (mod.onlyFromSource == null || mod.onlyFromSource == d.sourceId) && (!mod.combatOnly || d.isCombatDamage) && mod.remainingAmount > 0) {
                     val maximum = minOf(mod.remainingAmount, d.amount)
-                    val shared = later().any { it.amount > 0 && it.targetId in floating.effect.affectedEntities &&
+                    val shared = later().any { it.amount > 0 && coversNext(floating, mod, it.targetId) &&
                         (mod.onlyFromSource == null || mod.onlyFromSource == it.sourceId) && (!mod.combatOnly || it.isCombatDamage) }
                     out += Candidate(key, "$hostName — prevent ${if (shared) "up to ${mod.remainingAmount}" else maximum.toString()} damage", floating.sourceId,
                         allocation = Allocation(key, mod.remainingAmount, "Prevent") { current, prevented ->
                             val active = current.floatingEffects.firstOrNull { it.id == floating.id }
                             val remaining = (active?.effect?.modification as? SerializableModification.PreventNextDamage)?.remainingAmount ?: 0
                             val left = remaining - prevented
-                            val next = current.copy(floatingEffects = current.floatingEffects.mapNotNull {
+                            val shrunk = current.copy(floatingEffects = current.floatingEffects.mapNotNull {
                                 if (it.id != floating.id) it else if (left == 0) null else it.copy(effect = it.effect.copy(modification = mod.copy(remainingAmount = left)))
                             })
+                            val next = if (mod.onPrevented == null || prevented <= 0) shrunk else queuePreventedReaction(shrunk, floating, mod, d.targetId, prevented, d.amount)
                             Step(next, listOf(d.copy(amount = d.amount - prevented)),
                                 gains = if (mod.controllerGainsLife && prevented > 0) mapOf(floating.controllerId to prevented) else emptyMap())
                         }) { error("Finite prevention is allocated over the whole damage batch") }
@@ -599,9 +648,11 @@ object DamageReplacementChain {
                 is SerializableModification.PreventAllDamageToGroup -> if ((!mod.combatOnly || d.isCombatDamage) &&
                     (mod.includesController && d.targetId == floating.controllerId || mod.filter != null && d.targetId in state.getBattlefield() &&
                         evaluator.matches(viewState, projected, d.targetId, mod.filter!!, PredicateContext(controllerId = floating.controllerId))) &&
-                    (mod.sourceFilter == null || sourceMatches(floating, mod.sourceFilter!!))) preventAll(onPrevented = mod.onPrevented)
+                    (mod.sourceFilter == null || sourceMatches(floating, mod.sourceFilter!!))) preventAll(onPrevented = mod.onPrevented,
+                        riderTargets = mod.onPreventedTargets,
+                        riderNamedTargets = mod.onPreventedNamedTargets, riderBound = mod.onPreventedBound)
                 is SerializableModification.PreventNextDamageFromMatching -> if (targetMatches && sourceMatches(floating, mod.filter)) preventAll(consume = true)
-                is SerializableModification.PreventAllDamageFromSource -> if (targetMatches && d.sourceId == mod.damageSourceId) {
+                is SerializableModification.PreventAllDamageFromSource -> if (targetMatches && fromShieldSource(floating, mod.damageSourceId)) {
                     val gains = d.sourceId != null && (d.sourceSnapshot?.colors ?: if (d.sourceSnapshot == null) projected.colorsOf(d.sourceId) else emptySet()).any { it in mod.gainLifeFromColors }
                     preventAll(gainTo = if (gains) d.targetId else null)
                 }
@@ -612,7 +663,7 @@ object DamageReplacementChain {
                 SerializableModification.PreventAllCombatDamage -> if (d.isCombatDamage) preventAll()
                 SerializableModification.PreventCombatDamageToAndBy -> if (d.isCombatDamage && (targetMatches || d.sourceId in floating.effect.affectedEntities)) preventAll()
                 is SerializableModification.PreventAllDamageDealtBy -> if ((!mod.combatOnly || d.isCombatDamage) && d.sourceId in floating.effect.affectedEntities) preventAll()
-                is SerializableModification.PreventNextDamageInstanceFromSource -> if (!disabled && targetMatches && d.sourceId == mod.damageSourceId) {
+                is SerializableModification.PreventNextDamageInstanceFromSource -> if (!disabled && targetMatches && fromShieldSource(floating, mod.damageSourceId)) {
                     val prevented = when { mod.halveRoundedDown -> d.amount / 2; mod.maxAmount != null -> minOf(d.amount, mod.maxAmount!!); else -> d.amount }
                     out += Candidate(key, "$hostName — prevent $prevented damage", floating.sourceId) {
                         Step(replace(floating, null), listOf(d.copy(amount = d.amount - prevented)))
@@ -719,6 +770,42 @@ object DamageReplacementChain {
                 }
             }
         }
+    }
+
+    /**
+     * "If damage is prevented this way, Acolyte's Reward deals that much damage to any target": the
+     * reaction is part of the prevention (no stack). Simultaneous damage is one event the shield
+     * applies to once, so a batch's allocations add into the one rider this shield already queued
+     * for its recipient rather than queuing a reaction per source. The merge spans
+     * the riders not yet drained, i.e. the settling action, so two separate damage instructions of one
+     * spell to the shielded creature also make one reaction of their total.
+     */
+    private fun queuePreventedReaction(
+        state: GameState,
+        floating: ActiveFloatingEffect,
+        mod: SerializableModification.PreventNextDamage,
+        recipientId: EntityId,
+        prevented: Int,
+        reached: Int,
+    ): GameState {
+        val effect = requireNotNull(mod.onPrevented)
+        val hostId = floating.sourceId ?: floating.controllerId
+        // A shared pool reacts once for everything it prevented across its recipients.
+        @Suppress("NAME_SHADOWING")
+        val recipientId = if (mod.isGroupShield) floating.controllerId else recipientId
+        val riders = state.pendingReplacementRiders
+        val existing = riders.indexOfFirst {
+            it.effect == effect && it.hostId == hostId && it.controllerId == floating.controllerId &&
+                it.subjectId == recipientId && it.targets == mod.onPreventedTargets
+        }
+        val updated = if (existing >= 0) {
+            riders.toMutableList().also { it[existing] = it[existing].copy(amount = it[existing].amount + prevented,
+                wouldBeAmount = (it[existing].wouldBeAmount ?: it[existing].amount) + reached) }
+        } else {
+            riders + PendingReplacementRider(effect, hostId, floating.controllerId, recipientId, amount = prevented, wouldBeAmount = reached,
+                targets = mod.onPreventedTargets, namedTargets = mod.onPreventedNamedTargets, boundObjects = mod.onPreventedBound)
+        }
+        return state.copy(pendingReplacementRiders = updated)
     }
 
     private fun originOf(state: GameState, sourceId: EntityId): EntityId? {

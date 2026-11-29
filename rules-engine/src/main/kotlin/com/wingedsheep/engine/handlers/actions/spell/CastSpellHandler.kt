@@ -69,6 +69,7 @@ import com.wingedsheep.engine.mechanics.targeting.DynamicTargetCount
 import com.wingedsheep.engine.mechanics.targeting.TargetValidator
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
 import com.wingedsheep.engine.state.ZoneKey
 import com.wingedsheep.engine.core.CountersAddedEvent
 import com.wingedsheep.engine.core.CountersRemovedEvent
@@ -215,9 +216,21 @@ class CastSpellHandler(
      * limit stops a second one. Checked against the card in the zone it is cast from, before any
      * free-cast grant or target prompt, so a forbidden cast simply never initiates and the effect
      * takes its "if you don't cast it" branch.
+     *
+     * Every such cast is made without paying the spell's mana cost, so its X must be 0 (CR 107.3b):
+     * a spell whose own X can't be 0 ([com.wingedsheep.sdk.model.CardScript.xMinimum], Mind Grind)
+     * can't be cast this way at all.
      */
     fun resolutionCastProhibition(state: GameState, action: CastSpell): String? =
         castPermissionUtils.castProhibition(state, action.playerId, action.cardId, action)
+            ?: freeCastXFloorProhibition(state, action)
+
+    private fun freeCastXFloorProhibition(state: GameState, action: CastSpell): String? {
+        val definitionId = state.getEntity(action.cardId)
+            ?.get<com.wingedsheep.engine.state.components.identity.CardComponent>()?.cardDefinitionId ?: return null
+        val floor = cardRegistry.getCard(definitionId)?.script?.xMinimum ?: 0
+        return if (floor > 0) "X can't be 0, so this spell can't be cast without paying its mana cost" else null
+    }
 
     /** Each cost the caster owes, reduced to the leg they took (see [SpellCosts.reduceAlternatives]). */
     private fun reduceCostAlternatives(
@@ -573,7 +586,11 @@ class CastSpellHandler(
         if (castResult.outcome !is Outcome.Done) {
             return castResult
         }
-        currentState = castResult.newState
+        currentState = castResult.newState.updateEntity(action.cardId) { container ->
+            // The cast's position in the turn's cast order ("the second spell cast this turn").
+            container.get<SpellOnStackComponent>()
+                ?.let { container.with(it.copy(castOrdinalThisTurn = stormCount + 1)) } ?: container
+        }
 
         // --- 5. What the cast sets off -----------------------------------------------------------
 
@@ -867,6 +884,7 @@ class CastSpellHandler(
             totalManaSpent = paid.manaSpent,
             beheldCards = ledger.beheldCards,
             convokedCreatures = ledger.convokedCreatures,
+            delvedCards = ledger.delvedCards,
             discardedAsCostCards = ledger.discardedAsCostCards,
             revealedAsCostSnapshots = ledger.revealedAsCostSnapshots,
             exiledAsCostCards = ledger.exiledAsCostCards,

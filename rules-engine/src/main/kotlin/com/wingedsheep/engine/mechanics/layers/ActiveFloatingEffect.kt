@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.mechanics.layers
 
+import com.wingedsheep.engine.handlers.CapturedObjectBinding
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PipelineState
 import com.wingedsheep.engine.state.GameState
@@ -363,15 +364,46 @@ sealed interface SerializableModification {
      * When [combatOnly] is set, only combat damage is prevented ("prevent the next 1 combat damage
      * that would be dealt to you this turn", Decorated Griffin); noncombat damage passes through and
      * leaves the shield untouched.
+     *
+     * [onPrevented] is the rest of the shield's printed text — "if damage is prevented this way,
+     * Acolyte's Reward deals that much damage to any target". Each settled action in which the shield
+     * prevents damage queues it once as a [com.wingedsheep.engine.replacement.PendingReplacementRider]
+     * carrying the total it prevented there (simultaneous combat damage from several
+     * sources is one event, so one reaction). It names the creating spell's targets through
+     * [onPreventedTargets] / [onPreventedNamedTargets] / [onPreventedBound], frozen as for
+     * [PreventAllDamageToGroup]. Damage that can't be prevented doesn't spend the shield and
+     * queues nothing.
+     *
+     * With [recipientGroup] or [groupIncludesController] set, the shield has no affected entities:
+     * it is one pool shared by every recipient in the group, judged against projected state at
+     * damage time with the shield's controller as "you" — "prevent the next X damage that would be
+     * dealt to you and/or permanents you control this turn" (Divine Deflection). Simultaneous damage
+     * to several of them is split by the protected player (CR 615.7's allocation), and the reaction
+     * is owed once per settled action for the pool's total, not once per recipient.
      */
     @Serializable
     data class PreventNextDamage(
         val remainingAmount: Int,
+        /** Permanents covered by a shared pool instead of the affected entities; see the class doc. */
+        @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+        @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+        val recipientGroup: GameObjectFilter? = null,
+        /** The shield's controller is covered by the shared pool too ("you and/or …"). */
+        @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+        @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+        val groupIncludesController: Boolean = false,
         /** If set, only prevents damage from this specific source (used for CR 615.7 prevention distribution) */
         val onlyFromSource: EntityId? = null,
         val controllerGainsLife: Boolean = false,
-        val combatOnly: Boolean = false
-    ) : SerializableModification
+        val combatOnly: Boolean = false,
+        val onPrevented: com.wingedsheep.sdk.scripting.effects.Effect? = null,
+        val onPreventedTargets: List<ChosenTarget> = emptyList(),
+        val onPreventedNamedTargets: Map<String, ChosenTarget> = emptyMap(),
+        val onPreventedBound: List<CapturedObjectBinding> = emptyList(),
+    ) : SerializableModification {
+        /** True for a shared pool over a recipient group rather than its affected entities. */
+        val isGroupShield: Boolean get() = recipientGroup != null || groupIncludesController
+    }
 
     /**
      * Damage prevention: prevent all damage that would be dealt to the affected entities.
@@ -745,6 +777,14 @@ sealed interface SerializableModification {
      * queues it as a [com.wingedsheep.engine.replacement.PendingReplacementRider] carrying that
      * application's prevented amount. Where the damage can't be prevented (CR 615.12) the shield
      * is still applied, prevents nothing, and queues it with amount 0.
+     *
+     * [onPreventedTargets] (and [onPreventedNamedTargets], the same targets by the name the card's
+     * `target(...)` bound them to) are the targets the creating spell or ability chose, frozen when the
+     * shield was created, so [onPrevented] can name them — "you may have Channel Harm deal that
+     * much damage to *target creature*", a target chosen as the spell was cast, not when damage is
+     * prevented. [onPreventedBound] pins each battlefield target to the object it was then: one
+     * that has left the battlefield since (even if it came back) is a new object the rider can't
+     * name (CR 400.7). Its legality is not re-checked after the spell resolves.
      */
     @Serializable
     data class PreventAllDamageToGroup(
@@ -752,7 +792,10 @@ sealed interface SerializableModification {
         val combatOnly: Boolean = false,
         val includesController: Boolean = false,
         val sourceFilter: GameObjectFilter? = null,
-        val onPrevented: com.wingedsheep.sdk.scripting.effects.Effect? = null
+        val onPrevented: com.wingedsheep.sdk.scripting.effects.Effect? = null,
+        val onPreventedTargets: List<ChosenTarget> = emptyList(),
+        val onPreventedNamedTargets: Map<String, ChosenTarget> = emptyMap(),
+        val onPreventedBound: List<CapturedObjectBinding> = emptyList(),
     ) : SerializableModification
 
     /**

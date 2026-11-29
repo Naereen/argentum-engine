@@ -1,11 +1,15 @@
 package com.wingedsheep.ai.engine
 
+import com.wingedsheep.sdk.core.CounterType
+import com.wingedsheep.sdk.scripting.EntersWithCounters
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.ai.draftsim.DraftsimData
 import com.wingedsheep.ai.engine.knowledge.AmountSign
 import com.wingedsheep.ai.engine.knowledge.CardIntentAnalyzer
 import com.wingedsheep.ai.engine.knowledge.DamageAmplifiers
 import com.wingedsheep.ai.engine.knowledge.LifeGainLocks
 import com.wingedsheep.ai.engine.knowledge.VehicleBody
+import com.wingedsheep.ai.engine.knowledge.DamageShields
 import com.wingedsheep.ai.engine.knowledge.LossShields
 import com.wingedsheep.ai.engine.knowledge.DiscardShields
 import com.wingedsheep.ai.engine.knowledge.EffectWalker
@@ -19,9 +23,14 @@ import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.Rarity
 import com.wingedsheep.sdk.scripting.CantBlock
 import com.wingedsheep.sdk.scripting.CanBlockAdditionalForCreatureGroup
+import com.wingedsheep.sdk.scripting.AttackPermanentCostAction
 import com.wingedsheep.sdk.scripting.CantAttackUnlessCoAttacker
+import com.wingedsheep.sdk.scripting.CantAttackUnlessPermanentCost
 import com.wingedsheep.sdk.scripting.CantBlockUnlessCoBlocker
+import com.wingedsheep.sdk.scripting.CostModification
+import com.wingedsheep.sdk.scripting.CostReductionSource
 import com.wingedsheep.sdk.scripting.ModifySpellCost
+import com.wingedsheep.sdk.scripting.SpellCostTarget
 import com.wingedsheep.sdk.scripting.MustAttack
 import com.wingedsheep.sdk.scripting.MustBlock
 import com.wingedsheep.sdk.scripting.CascadeMayPutOntoBattlefield
@@ -229,7 +238,7 @@ object LimitedCardRater {
     /** Heuristic base rating of a planeswalker, before its loyalty abilities and rarity. */
     private const val PLANESWALKER_BASE = 3.0
 
-    private fun heuristicRate(card: CardDefinition): Double {
+    internal fun heuristicRate(card: CardDefinition): Double {
         var rating = baseRating(card)
         rating += keywordBonus(card)
         rating += effectBonus(card)
@@ -239,6 +248,7 @@ object LimitedCardRater {
         rating += cyclingBonus(card)
         rating += rarityBonus(card)
         rating += curveBonus(card)
+        rating += selfDiscountBonus(card)
         rating += sorceryPumpPenalty(card)
         return rating.coerceIn(0.0, 5.0)
     }
@@ -288,6 +298,9 @@ object LimitedCardRater {
         cyclingBonus(card).takeIf { it != 0.0 }?.let { add(Term("Cycling", it, "discards itself for a fresh card or a land when it isn't wanted")) }
         rarityBonus(card).takeIf { it != 0.0 }?.let { add(Term("Rarity", it, card.metadata.rarity.name.lowercase())) }
         curveBonus(card).takeIf { it != 0.0 }?.let { add(Term("Curve", it, "mana value ${card.cmc}")) }
+        selfDiscountBonus(card).takeIf { it != 0.0 }?.let {
+            add(Term("Self discount", it, "costs less to cast as the board builds, so the printed mana value overstates the body"))
+        }
         sorceryPumpPenalty(card).takeIf { it != 0.0 }?.let {
             add(Term("Sorcery pump", it, "temporary single-creature stats without surprise or lasting value, mana value ${card.cmc}"))
         }
@@ -429,6 +442,8 @@ object LimitedCardRater {
         Keyword.LIFELINK to 0.4,
         Keyword.VIGILANCE to 0.2,
         Keyword.AFFLICT to 0.3,
+        // +1/+1 to a lone attacker every turn, from any permanent type (Cathedral of War).
+        Keyword.EXALTED to 0.3,
         // A card off the top of the opponent's library per hit; processors' fuel.
         Keyword.INGEST to 0.1,
         // Speed
@@ -496,6 +511,14 @@ object LimitedCardRater {
     /** The share of its value a removal slot that can aim at nothing keeps. */
     private const val NARROWEST_SHARE = 0.2
 
+    /** A counterspell that can only aim at the spell cast Nth this turn (Second Guess). */
+    private const val NTH_SPELL_COUNTER = 0.3
+
+    /** Whether [requirement] can only aim at a spell in one position of the turn's cast order. */
+    private fun aimsAtOneCastPosition(requirement: TargetRequirement): Boolean =
+        (requirement as? com.wingedsheep.sdk.scripting.targets.TargetObject)?.filter?.baseFilter?.statePredicates
+            ?.any { it is com.wingedsheep.sdk.scripting.predicates.StatePredicate.WasCast && it.nthSpellThisTurn != null } == true
+
     /** What one effect is worth to a limited rating — the leaf scores folded over its tree. */
     internal fun effectValue(effect: Effect): Double = EffectWalker.fold(effect, LimitedScoreFold())
 
@@ -524,6 +547,13 @@ object LimitedCardRater {
             is CanBlockAdditionalForCreatureGroup -> return 0.2 * static.count.coerceIn(0, 3)
             is CantBlock -> if (static.filter.scope == Scope.Self) return -0.3
             is CantAttackUnlessCoAttacker -> if (static.filter.scope == Scope.Self) return -0.3
+            // "Can't attack unless you sacrifice two Islands" (Leviathan) costs a permanent per
+            // attack; "unless you return an enchantment you control" (Floodtide Serpent) only the
+            // tempo of recasting it — and attacks not at all without one.
+            is CantAttackUnlessPermanentCost -> return when (static.action) {
+                AttackPermanentCostAction.SACRIFICE -> -0.5
+                AttackPermanentCostAction.RETURN_TO_HAND -> -0.3
+            }
             is CantBlockUnlessCoBlocker -> if (static.filter.scope == Scope.Self) return -0.2
             // "Attacks each combat if able" sends it into bad attacks; "blocks each combat if able"
             // into bad blocks, a milder cost since a block is usually wanted anyway.
@@ -568,14 +598,32 @@ object LimitedCardRater {
         // A second life for its controller (Exquisite Archangel): about a removal spell's worth
         // of game the opponent has to win twice.
         LossShields.reads(replacement) -> LOSS_SHIELD_VALUE
+        // A creature's "prevent all damage that would be dealt to this creature" (Gloom Surgeon).
+        DamageShields.selfShieldValue(replacement) > 0.0 -> DamageShields.selfShieldValue(replacement)
         // "If an effect causes you to discard a card, you may put it on top of your library
         // instead" (Library of Leng, Nephalia Academy): undoes discard spells, which are rare.
         DiscardShields.reads(replacement) -> TAG_VALUE.getValue(IntentTag.DISCARD_SHIELD)
         // "Your opponents can't gain life" (Archfiend of Despair), "if an opponent would gain
         // life, that player loses that much life instead" (Tainted Remedy): a lifegain hoser.
         LifeGainLocks.reads(replacement) -> TAG_VALUE.getValue(IntentTag.LIFEGAIN_LOCK)
+        // Tribute's counters (CR 702.104a): +1/+1 counters an *opponent* may put on it as it enters,
+        // instead of letting its "if tribute wasn't paid" trigger through. The trigger is priced
+        // in its own slot; the counters are the other half of the bargain, and since the opponent
+        // picks whichever hurts them less, a share of a counter each, capped at one self-counter leaf.
+        replacement is EntersWithCounters && replacement.placedBy == Player.AnOpponent &&
+            replacement.counterType == CounterType.PLUS_ONE_PLUS_ONE ->
+            (TRIBUTE_COUNTER_VALUE * replacement.count).coerceAtMost(SELF_COUNTER_VALUE)
         else -> DamageAmplifiers.pickValue(replacement)
     }
+
+    /** A self-cast discount ("costs {X} less, where X is your devotion") — about two mana off the printed body. */
+    private const val SELF_DISCOUNT_SCORE = 0.8
+
+    /** One +1/+1 counter an opponent may hand over as Tribute — see [replacementScore]. */
+    private const val TRIBUTE_COUNTER_VALUE = 0.1
+
+    /** What a +1/+1 counter put on the card itself is worth as an effect leaf. */
+    private const val SELF_COUNTER_VALUE = 0.4
 
     /** "If you would lose the game, instead …" — the opponent has to win the game twice. */
     private const val LOSS_SHIELD_VALUE = 0.8
@@ -659,8 +707,16 @@ object LimitedCardRater {
         // A wish (Burning Wish): the sideboard gather and the move to hand read as nothing alone.
         // A library search is priced at its own gather leaf, which a wish's gather isn't.
         if (IntentTag.TUTOR in tags) score += TAG_VALUE.getValue(IntentTag.TUTOR)
+        // "Reveals cards until they reveal a land card, then puts them into their graveyard"
+        // (Mirko Vosk, Tunnel Vision): a mill of unknown depth no single leaf says. A library
+        // exile toward an empty library (Supreme Inquisitor) tags MILL too, but isn't priced here.
+        if (IntentTag.MILL in tags && revealsUntilMatch(root)) score += REVEAL_UNTIL_MILL_SCORE
         return score
     }
+
+    /** Whether [body] walks a library until a match ("reveal cards until ..."), the gather a reveal-until mill reads from. */
+    private fun revealsUntilMatch(body: Effect): Boolean =
+        EffectWalker.payoffLeaves(body).any { it is com.wingedsheep.sdk.scripting.effects.GatherUntilMatchEffect }
 
     /** How a limited rating folds an effect tree. See [EffectWalker.Fold]. */
     private class LimitedScoreFold(
@@ -696,6 +752,17 @@ object LimitedCardRater {
                 // gate with an `otherwise` among the cards is another player's (punisherBranchLeaves).
                 minOf(EffectWalker.fold(effect.then, this), EffectWalker.fold(effect.otherwise!!, this))
                     .coerceAtLeast(0.0)
+            } else if (effect is GatedEffect && effect.decisionMaker == null &&
+                effect.gate is Gate.DoAction
+            ) {
+                // "[action]. If you do, [then]" (Effects.IfYouDo) — Harvester Troll's sacrificed
+                // land: the payoff is the `then` (and an `otherwise`), the action usually the price — the reading [EffectWalker.payoffLeaves] gives the intent
+                // reader. Whether the action happens isn't certain, so both branches are discounted
+                // like a conditional. Unread, every such ability scored nothing.
+                conditional(
+                    EffectWalker.fold(effect.then, this),
+                    effect.otherwise?.let { EffectWalker.fold(it, this) },
+                )
             } else {
                 scoreEffect(effect, targets, source)
             }
@@ -748,6 +815,13 @@ object LimitedCardRater {
                 else -> 0.3
             }
             is ExileUntilLeavesEffect -> 1.4               // O-Ring removal
+            // Detain's second half — "its activated abilities can't be activated" granted to the
+            // permanent its can't-attack half already benches. The tapper's worth is priced once,
+            // on the can't-attack leaf; the lock is a rider on it, not a second tapper.
+            is GrantStaticAbilityEffect ->
+                if (effect.ability.let { it is com.wingedsheep.sdk.scripting.PreventActivatedAbilities &&
+                        com.wingedsheep.sdk.scripting.predicates.StatePredicate.IsSource in it.filter.statePredicates }
+                ) 0.1 else tagValue(CardIntentAnalyzer.leafTags(effect))
             is ForceSacrificeEffect -> 1.2                  // edict
             is PutOnLibraryPositionOfChoiceEffect -> 1.0    // tuck
 
@@ -755,6 +829,8 @@ object LimitedCardRater {
             is DealDamageEffect ->
                 damageScore((effect.amount as? com.wingedsheep.sdk.scripting.values.DynamicAmount.Fixed)?.amount ?: 3)
             is DividedDamageEffect -> 1.3
+            // Grim Contest: removal reach set by our creature's toughness, priced like a chosen-fighter fight.
+            is com.wingedsheep.sdk.scripting.effects.MutualDamageEffect -> 1.0
             is FightEffect -> {
                 // A self-fight can only kill within this creature's damage reach. A spell that
                 // chooses both fighters, or a variable-power source, keeps the generic estimate.
@@ -786,7 +862,11 @@ object LimitedCardRater {
             // Tokens — board presence
             is CreateTokenEffect -> {
                 val count = (effect.count as? com.wingedsheep.sdk.scripting.values.DynamicAmount.Fixed)?.amount ?: 1
-                val statValue = (effect.power + effect.toughness) / 3.0
+                // An "X/X" token's printed 0/0 is a placeholder: price its dynamic P/T like any
+                // other unknown "+X" (Hydra Broodmaster's X/X Hydras, Kin-Tree Invocation's wall).
+                val power = effect.dynamicPower?.let(::dynamicStat) ?: effect.power
+                val toughness = effect.dynamicToughness?.let(::dynamicStat) ?: effect.toughness
+                val statValue = (power + toughness) / 3.0
                 count * statValue * 0.5
             }
 
@@ -794,6 +874,10 @@ object LimitedCardRater {
             // the analyzer's sweeper reading of it like the pipeline spelling (see [pipelineScore]).
             is ForEachEffect ->
                 if (IntentTag.SWEEPER in CardIntentAnalyzer.leafTags(effect)) DESTROY_SCORE
+                // "Each opponent reveals cards until they reveal X land cards, then puts them into
+                // their graveyard" (Mind Grind): the body's `you` is the opponent milled, which only
+                // the iteration's reading sees — price it like the single-player pipeline.
+                else if (IntentTag.MILL in CardIntentAnalyzer.leafTags(effect) && revealsUntilMatch(effect.body)) REVEAL_UNTIL_MILL_SCORE
                 // "Each opponent may search their library for a basic land" (Old-Growth Dryads):
                 // the body's gain is the opponent's, so it is the card's price, not a payoff.
                 else if (CardIntentAnalyzer.giftsOnlyToOpponents(effect)) -EffectWalker.fold(effect.body, LimitedScoreFold(source = source))
@@ -861,10 +945,19 @@ object LimitedCardRater {
 
             // Life gain — low value in limited
             is GainLifeEffect -> 0.1
-            is LoseLifeEffect -> LIFE_LOSS_SCORE
+            // "You lose 1 life" (Herald of Torment's upkeep, Sanguimancy's price): life its controller
+            // pays is the card's cost, not a clock on an opponent — the intent reader draws the same line.
+            is LoseLifeEffect ->
+                if (effect.target == EffectTarget.Controller || effect.target == EffectTarget.PlayerRef(Player.You)) -LIFE_LOSS_SCORE
+                else LIFE_LOSS_SCORE
 
             // Counter manipulation
             is AddCountersEffect -> 0.4
+            // "Put X +1/+1 counters on it" (monstrosity X, Domesticated Hydra): the source growing
+            // itself, priced like a fixed counter. Other dynamic counters stay with the intent reader.
+            is AddDynamicCountersEffect ->
+                if (effect.target == EffectTarget.Self && effect.counterType == com.wingedsheep.sdk.core.CounterType.PLUS_ONE_PLUS_ONE) 0.4
+                else tagValue(CardIntentAnalyzer.leafTags(effect))
             is AdaptEffect -> 0.4
 
             // Keyword grants
@@ -873,8 +966,9 @@ object LimitedCardRater {
             // Control effects — premium
             is GainControlEffect -> if (effect.duration == Duration.EndOfTurn) 0.6 else 1.5
 
-            // Counterspells
-            is CounterEffect -> 0.8
+            // Counterspells. One that can only aim at the turn's Nth spell (Second Guess: "the
+            // second spell cast this turn") answers a sliver of what an opponent casts.
+            is CounterEffect -> if (targets.any(::aimsAtOneCastPosition)) NTH_SPELL_COUNTER else 0.8
 
             // Everything else — a tutor, a tapper, recursion, discard, a new reading: priced by what
             // the intent reader makes of it. Pipeline stages read as nothing alone (see [pipelineScore]).
@@ -899,6 +993,8 @@ object LimitedCardRater {
 
     private const val DYNAMIC_STAT_GUESS = 2
     private const val DESTROY_SCORE = 1.5
+    /** A reveal-until mill: past a fixed mill's 0.4 cap only in depth, which Limited rarely cashes in. */
+    private const val REVEAL_UNTIL_MILL_SCORE = 0.4
     private const val LIFE_LOSS_SCORE = 0.2
     private const val COMPOSITE_CAP = 2.5
     private const val MODAL_FLEXIBILITY = 0.2
@@ -962,12 +1058,21 @@ object LimitedCardRater {
         // A trigger lock shuts off enter triggers on both sides — in Limited, where most decks run
         // a few, it is a sideboard hoser more than a maindeck card.
         IntentTag.TRIGGER_LOCK to 0.1,
+        // An activation lock answers only abilities — a named one only the card it names, a
+        // symmetric one (Cursed Totem) our own mana creatures too: a hoser, priced like the trigger lock.
+        IntentTag.ACTIVATION_LOCK to 0.1,
         // A counter lock blanks poison, -1/-1 and +1/+1 plans on both sides — a sideboard hoser
         // against a counters deck, priced like the trigger lock.
         IntentTag.COUNTER_LOCK to 0.1,
         // Locking out the opponents' life gain blanks a lifegain deck's payoffs and turns a drain
         // race ours — a sideboard hoser in Limited, priced like the counter lock.
         IntentTag.LIFEGAIN_LOCK to 0.1,
+        // A draw cap blanks the opponent's card-draw spells past the first card each turn — a
+        // sideboard hoser against a card-draw deck, priced like the life-gain lock.
+        IntentTag.DRAW_LOCK to 0.1,
+        // A cast cap blanks the opponent's second spell each turn — a hoser against a spells deck,
+        // priced like the draw lock.
+        IntentTag.CAST_CAP to 0.1,
         IntentTag.TRIBAL_ENABLER to 0.1,
         // Stealing the opponent's tokens for a turn pays off only when they make some — a flash
         // response to a token spell, or a turn they'd have made Treasure or Clues anyway.
@@ -981,9 +1086,19 @@ object LimitedCardRater {
         // A whole extra turn — another untap, draw and attack — is a Limited bomb's effect on a
         // sorcery, though usually a pricey or conditional one: a little over a counterspell.
         IntentTag.EXTRA_TURN to 1.0,
+        // Playing an opponent's turn for them — wasting their mana, attacking into our blockers,
+        // making their worst blocks — on a pricey sorcery or artifact: strong, but it moves no
+        // card for good, so a little under an extra turn.
+        IntentTag.TURN_CONTROL to 0.8,
         // A spell cast for free is the mana it didn't cost — usually an attack or a cast trigger
         // away and only as good as the spells beside it: priced like ramp.
         IntentTag.FREE_SPELL to 0.4,
+        // Peeking at face-down creatures or the top of the library informs a block or a draw but
+        // changes no board: a rounding error in a pick.
+        IntentTag.HIDDEN_INFO to 0.05,
+        // Flash for a spell type, or lands untapped on the opponent's turn: flexibility that wins a
+        // combat or two in Limited, but casts nothing on its own — a little under a pump.
+        IntentTag.OFF_TURN_PLAY to 0.2,
         IntentTag.CARD_SELECTION to 0.15,
         IntentTag.LIFEGAIN to 0.1,
     )
@@ -1003,6 +1118,21 @@ object LimitedCardRater {
             Rarity.UNCOMMON -> 0.2
             else -> 0.0
         }
+    }
+
+    /**
+     * "This spell costs {X} less to cast, where X is your devotion to black" (Marshmist Titan): a
+     * creature whose own generic cost shrinks by a board count is rated on its printed mana value by
+     * the stat-efficiency base, which undersells it in the deck that wants it — credit back about two
+     * mana, once per card. Conditional or target-gated discounts (Savage Stomp) aren't this shape.
+     */
+    private fun selfDiscountBonus(card: CardDefinition): Double {
+        if (!card.typeLine.isCreature) return 0.0
+        val discounted = card.script.staticAbilities.any { static ->
+            static is ModifySpellCost && static.target == SpellCostTarget.SelfCast &&
+                (static.modification as? CostModification.ReduceGenericBy)?.source is CostReductionSource.Dynamic
+        }
+        return if (discounted) SELF_DISCOUNT_SCORE else 0.0
     }
 
     /**

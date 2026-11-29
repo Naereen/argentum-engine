@@ -980,7 +980,7 @@ data class PlayerHexproofFromComponent(
 }
 
 /**
- * Marks a player as having protection from each quality in [scopes] (CR 702.16).
+ * Marks a player as having protection from each quality in [grants] (CR 702.16).
  *
  * Player-level protection (The One Ring's "you gain protection from everything until
  * your next turn"). Unlike hexproof/shroud, protection from a quality also prevents
@@ -988,19 +988,39 @@ data class PlayerHexproofFromComponent(
  * For a player only the **D**amage and **T**argeting parts of DEBT apply — players can't
  * be blocked, enchanted (outside Auras), or equipped in the common case.
  *
- * Multiple grants stack additively — each grant appends to [scopes]; the player is
- * protected from a source if it matches **any** scope. The whole component is removed in
- * one shot when the duration elapses ([removeOn]).
+ * Multiple grants stack additively — each grant appends to [grants]; the player is
+ * protected from a source if it matches **any** scope. Each grant keeps its own duration,
+ * so an end-of-turn grant layered on an until-your-next-turn one expires alone; the
+ * component goes once its last grant does.
  *
- * @property scopes The qualities the player is protected from (e.g.
- *   [com.wingedsheep.sdk.scripting.ProtectionScope.Everything]).
- * @property removeOn When this component is removed.
+ * @property grants Each quality the player is protected from (e.g.
+ *   [com.wingedsheep.sdk.scripting.ProtectionScope.Everything]) with when it ends.
  */
 @Serializable
 data class PlayerProtectionComponent(
-    val scopes: List<com.wingedsheep.sdk.scripting.ProtectionScope> = emptyList(),
-    val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.UntilYourNextTurn
-) : Component
+    val grants: List<Grant> = emptyList()
+) : Component {
+    @Serializable
+    data class Grant(
+        val scope: com.wingedsheep.sdk.scripting.ProtectionScope,
+        val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.UntilYourNextTurn
+    )
+
+    /** Every quality the player is currently protected from. */
+    val scopes: List<com.wingedsheep.sdk.scripting.ProtectionScope> get() = grants.map { it.scope }
+
+    /** This component with the grants that end at [removal] dropped, or null when none remain. */
+    fun expire(removal: PlayerEffectRemoval): PlayerProtectionComponent? =
+        grants.filter { it.removeOn != removal }.takeIf { it.isNotEmpty() }?.let(::PlayerProtectionComponent)
+
+    companion object {
+        /** Grants sharing one duration. */
+        fun of(
+            scopes: List<com.wingedsheep.sdk.scripting.ProtectionScope>,
+            removeOn: PlayerEffectRemoval = PlayerEffectRemoval.UntilYourNextTurn
+        ): PlayerProtectionComponent = PlayerProtectionComponent(scopes.map { Grant(it, removeOn) })
+    }
+}
 
 /**
  * Marks a player as unable to play cards from their **hand** (CR 601 casting and CR 305 land
@@ -1294,12 +1314,16 @@ data class FlashGrantsComponent(
  * @property removeOn When this grant lapses.
  * @property expiresForPlayerId For [PlayerEffectRemoval.UntilYourNextTurn], whose "next turn" ends
  *   the grant. Null → the grant's holder (the normal case: "you may cast …").
+ * @property nextSpellOnly A one-shot "the next [filter] spell you cast this turn" grant (Quicken):
+ *   [com.wingedsheep.engine.handlers.actions.spell.CastTriggers] removes it once the holder casts a
+ *   matching spell, whether or not that spell needed flash.
  */
 @Serializable
 data class FlashGrant(
     val filter: GameObjectFilter,
     val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.EndOfTurn,
-    val expiresForPlayerId: EntityId? = null
+    val expiresForPlayerId: EntityId? = null,
+    val nextSpellOnly: Boolean = false
 )
 
 /** Independent casting bans; cleanup removes only entries whose duration has ended. */
@@ -2289,6 +2313,22 @@ data class PermanentsEnteredUnderControlThisTurnComponent(
 }
 
 /**
+ * The previous turn's [PermanentsEnteredUnderControlThisTurnComponent] entries, rolled over by
+ * [com.wingedsheep.engine.core.CleanupPhaseManager] as it clears the this-turn log. "Last turn" is
+ * the immediately preceding turn, whoever's it was (Ephara, God of the Polis's upkeep trigger also
+ * fires on opponents' upkeeps). [turnNumber] is the turn the entries belong to: a reader only
+ * trusts the record while `state.turnNumber == turnNumber + 1`, so a turn whose log was empty —
+ * nothing is rolled over then — never leaves an older turn's record looking current. A repeated
+ * cleanup step (CR 514.3a) appends to the same turn's record rather than wiping it.
+ * Backs `DynamicAmount.CardTypeEnteredUnderControlLastTurn`.
+ */
+@Serializable
+data class PermanentsEnteredUnderControlLastTurnComponent(
+    val turnNumber: Int,
+    val entries: List<EnteredPermanentRecord> = emptyList()
+) : Component
+
+/**
  * How many nontoken permanents this player **put** onto the battlefield during the current turn —
  * the actor, not the controller the permanent entered under (Arboria's second ruling). Counted by
  * `PermanentEntryTracker.record`, which knows who put each permanent there: the caster of a
@@ -2590,7 +2630,13 @@ data class CombatDeclarationGrant(
     /** When the effect was created; the latest grant covering a declaration wins. */
     val timestamp: Long,
     val declarations: Set<CombatDeclaration>,
-    val declaringPlayers: Set<EntityId>
+    val declaringPlayers: Set<EntityId>,
+    /**
+     * "This combat" rather than "this turn": the grant is dropped when the combat phase ends
+     * ([com.wingedsheep.engine.mechanics.combat.CombatManager.endCombat]), so a later combat phase
+     * this turn is declared as usual.
+     */
+    val endsWithCombat: Boolean = false
 )
 
 /**

@@ -95,6 +95,20 @@ object PlayerProtectionRules {
     ): Boolean = isProtectedFromSource(state, playerId, sourceId, casterId, predicateEvaluator) ||
         hasHexproofFromSource(state, playerId, sourceId, casterId, predicateEvaluator)
 
+    /** Whether [sourceId] (or its snapshot) is controlled by a player other than [protectedPlayerId]. */
+    private fun sourceControlledByOpponent(
+        state: GameState,
+        protectedPlayerId: EntityId,
+        sourceId: EntityId,
+        casterId: EntityId?,
+        sourceSnapshot: EntitySnapshot?
+    ): Boolean {
+        val sourceController = if (sourceSnapshot != null) sourceSnapshot.controllerId else casterId
+            ?: state.projectedState.getController(sourceId)
+            ?: state.getEntity(sourceId)?.get<ControllerComponent>()?.playerId
+        return sourceController != null && state.isOpponentOf(sourceController, protectedPlayerId)
+    }
+
     private fun scopeMatchesSource(
         state: GameState,
         protectedPlayerId: EntityId,
@@ -123,21 +137,18 @@ object PlayerProtectionRules {
             is ProtectionScope.NonColor -> scope.color.name !in colors()
             ProtectionScope.Multicolored -> colors().size >= 2
             ProtectionScope.Monocolored -> colors().size == 1
-            is ProtectionScope.Subtype -> (if (sourceSnapshot != null) sourceSnapshot.subtypes.any { it.equals(scope.subtype, ignoreCase = true) } else if (onBattlefield)
+            is ProtectionScope.Subtype -> ((if (sourceSnapshot != null) sourceSnapshot.subtypes.any { it.equals(scope.subtype, ignoreCase = true) } else if (onBattlefield)
                 projected.getSubtypes(sourceId).any { it.equals(scope.subtype, ignoreCase = true) }
-                else card?.typeLine?.subtypes?.any { it.value.equals(scope.subtype, ignoreCase = true) } == true) &&
+                else card?.typeLine?.subtypes?.any { it.value.equals(scope.subtype, ignoreCase = true) } == true) != scope.negated) &&
                 (scope.cardType?.let { hasCardType(it) } ?: true)
             is ProtectionScope.Supertype -> (if (sourceSnapshot != null) sourceSnapshot.supertypes.any { it.equals(scope.supertype, ignoreCase = true) } else if (onBattlefield)
                 projected.getSupertypes(sourceId).any { it.equals(scope.supertype, ignoreCase = true) }
                 else card?.typeLine?.supertypes?.any { it.name.equals(scope.supertype, ignoreCase = true) } == true) &&
                 (scope.cardType?.let { hasCardType(it) } ?: true)
-            is ProtectionScope.CardType -> hasCardType(scope.cardType)
-            is ProtectionScope.EachOpponent -> {
-                val sourceController = if (sourceSnapshot != null) sourceSnapshot.controllerId else casterId
-                    ?: projected.getController(sourceId)
-                    ?: state.getEntity(sourceId)?.get<ControllerComponent>()?.playerId
-                sourceController != null && sourceController != protectedPlayerId
-            }
+            // "From creatures your opponents control" adds the opponent test of EachOpponent.
+            is ProtectionScope.CardType -> hasCardType(scope.cardType) &&
+                (scope.controller == null || sourceControlledByOpponent(state, protectedPlayerId, sourceId, casterId, sourceSnapshot))
+            is ProtectionScope.EachOpponent -> sourceControlledByOpponent(state, protectedPlayerId, sourceId, casterId, sourceSnapshot)
             ProtectionScope.Everything -> true
             ProtectionScope.Spells -> sourceSnapshot == null && SourceKindProtection.isSpell(state, sourceId)
             ProtectionScope.PermanentsCastThisTurn -> if (sourceSnapshot != null) sourceSnapshot.wasCast && sourceSnapshot.enteredOnTurn == state.turnNumber else SourceKindProtection.isPermanentCastThisTurn(state, sourceId)
@@ -151,7 +162,7 @@ object PlayerProtectionRules {
             ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities -> false
             // Bound to a granting permanent's choice — resolved by the caller; unbound it protects
             // from nothing (a one-shot grant has no permanent to read the choice from).
-            is ProtectionScope.ChosenCardType -> false
+            is ProtectionScope.ChosenCardType, is ProtectionScope.ChosenSubtype -> false
             // The name the granting permanent chose (Runed Halo). Matches the source's current
             // name — projected on the battlefield (a copy or name-changing effect), printed
             // elsewhere — and never a face-down source, which has no name (CR 708.2a).

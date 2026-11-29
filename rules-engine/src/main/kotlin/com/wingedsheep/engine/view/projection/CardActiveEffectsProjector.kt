@@ -1,10 +1,12 @@
 package com.wingedsheep.engine.view.projection
 
+import com.wingedsheep.sdk.scripting.ProtectionScope
 import com.wingedsheep.engine.state.components.identity.TextBoxExchangeComponent
 import com.wingedsheep.sdk.scripting.MustAttackDefender
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.handlers.effects.DamageUtils
+import com.wingedsheep.engine.mechanics.combat.CombatDamageUtils
 import com.wingedsheep.engine.mechanics.combat.GoadRules
 import com.wingedsheep.engine.mechanics.combat.rules.DefenderBypass
 import com.wingedsheep.engine.mechanics.combat.rules.TappedBlockBypass
@@ -20,6 +22,7 @@ import com.wingedsheep.engine.state.components.combat.*
 import com.wingedsheep.engine.state.components.identity.*
 import com.wingedsheep.engine.state.components.player.*
 import com.wingedsheep.engine.view.ClientCardEffect
+import com.wingedsheep.engine.view.ClientToughnessCombatDamage
 import com.wingedsheep.engine.view.Visibility
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Keyword
@@ -81,6 +84,37 @@ internal class CardActiveEffectsProjector(
         effects += defenderBypassBadges(state, entityId, seenDescriptions)
         effects += tappedBlockBypassBadges(state, entityId)
         return effects
+    }
+
+    /**
+     * The combat damage [entityId] assigns because it uses its toughness rather than its power
+     * (Tapestry Warden's "each creature you control with toughness greater than its power"), and
+     * which permanent makes it — read through [CombatDamageUtils.toughnessDamageSource], the same
+     * rule combat applies, so the readout can't disagree with the damage dealt. `null` when it
+     * assigns by power, or when the substitution doesn't change the number.
+     */
+    fun toughnessCombatDamage(
+        state: GameState,
+        entityId: EntityId,
+        projectedState: ProjectedState,
+    ): ClientToughnessCombatDamage? {
+        if (!projectedState.isCreature(entityId)) return null
+        val source = CombatDamageUtils.toughnessDamageSource(
+            state, projectedState, entityId, cardRegistry, predicateEvaluator
+        ) ?: return null
+        val amount = (projectedState.getToughness(entityId) ?: return null).coerceAtLeast(0)
+        // Compare against what it would deal by power (a power of 0 or less deals nothing; Loot's
+        // absolute-power flag reads a negative power as positive), not the raw power figure.
+        val power = projectedState.getPower(entityId) ?: return null
+        val byPower = CombatDamageUtils.powerForAssignment(projectedState, entityId, power).coerceAtLeast(0)
+        if (amount == byPower) return null
+        // Never name a face-down permanent: its card is hidden information (CR 708.2).
+        val sourceName = source.sourceId?.let { id ->
+            val container = state.getEntity(id)
+            if (container == null || container.has<FaceDownComponent>()) null
+            else projectedState.getName(id) ?: container.get<CardComponent>()?.name
+        }
+        return ClientToughnessCombatDamage(amount = amount, sourceName = sourceName)
     }
 
     /**
@@ -200,7 +234,7 @@ internal class CardActiveEffectsProjector(
     ): Boolean {
         val group = floating.effect.dynamicGroupFilter
         if (group == null || projectedState == null) return false
-        fun inGroup() = predicateEvaluator.matches(
+        fun inGroup() = entityId !in group.excludedEntities && predicateEvaluator.matches(
             state, projectedState, entityId, group.baseFilter, PredicateContext(controllerId = floating.controllerId)
         )
         return when (val mod = floating.effect.modification) {
@@ -333,10 +367,15 @@ internal class CardActiveEffectsProjector(
     private fun keywordName(keyword: String): String =
         // "Bands with other" keywords carry their quality (and a card name) inside the string, so
         // they are decoded rather than lower-cased: `"bands with other legendary creatures"`.
-        if (keyword.startsWith(com.wingedsheep.sdk.scripting.KeywordAbility.BandsWithOther.FAMILY_KEYWORD)) {
-            com.wingedsheep.sdk.scripting.util.keywordDisplayText(keyword)
-        } else {
-            keyword.lowercase().replace('_', ' ')
+        // So do card-type protections: "protection from creatures your opponents control"
+        // (Crypsis), "protection from artifacts" (Razor Barrier).
+        when {
+            keyword.startsWith(com.wingedsheep.sdk.scripting.KeywordAbility.BandsWithOther.FAMILY_KEYWORD) ||
+                keyword.startsWith(ProtectionScope.CardType.OPPONENTS_KEYWORD_PREFIX) ->
+                com.wingedsheep.sdk.scripting.util.keywordDisplayText(keyword)
+            keyword.startsWith(ProtectionScope.CardType.KEYWORD_PREFIX) ->
+                "protection from ${com.wingedsheep.sdk.scripting.util.pluralNounPhrase(keyword.removePrefix(ProtectionScope.CardType.KEYWORD_PREFIX).lowercase())}"
+            else -> keyword.lowercase().replace('_', ' ')
         }
 
     /** This badge with its effect's end stated, both as a field and in the text a tooltip shows. */
@@ -352,6 +391,19 @@ internal class CardActiveEffectsProjector(
         state: GameState,
         modification: SerializableModification
     ): ClientCardEffect? = when (modification) {
+        // "Prevent all damage that would be dealt to this creature by target creature this turn"
+        // (Stonewise Fortifier), or by a source chosen on resolution: name the muzzled source.
+        is SerializableModification.PreventAllDamageFromSource -> {
+            val sourceId = modification.damageSourceId
+            val sourceName = state.getEntity(sourceId)?.get<CardComponent>()?.name
+                ?.let { nameVisibleToAll(state, sourceId, it) } ?: "a chosen source"
+            ClientCardEffect(
+                effectId = "prevent_damage_from_${sourceId.value}",
+                name = "Shielded from $sourceName",
+                description = "Damage $sourceName would deal to this is prevented",
+                icon = "prevent-damage"
+            )
+        }
         is SerializableModification.CantBeBlockedExceptByColor -> {
             val colorName = modification.color.lowercase().replaceFirstChar { it.uppercase() }
             ClientCardEffect(

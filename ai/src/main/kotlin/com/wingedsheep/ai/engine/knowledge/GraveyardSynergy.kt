@@ -19,6 +19,7 @@ import com.wingedsheep.sdk.scripting.effects.ChooseActionEffect
 import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
 import com.wingedsheep.sdk.scripting.references.Player
+import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import java.lang.reflect.Modifier
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -47,7 +48,8 @@ import java.util.concurrent.ConcurrentHashMap
  *    `player = You` (`DynamicAmount.Count(You, GRAVEYARD)` for threshold-style counts, the
  *    distinct-type aggregation behind delirium, a gather from your graveyard). A "search your
  *    library and/or graveyard" choice is a tutor, not a payoff;
- *  - exiles cards from **your** graveyard as a cost (`CostAtom.ExileFrom(GRAVEYARD)`);
+ *  - exiles cards from **your** graveyard as a cost (`CostAtom.ExileFrom(GRAVEYARD)`, or the
+ *    variable-count `AbilityCost.ExileXFromGraveyard`);
  *  - targets a card only **your** graveyard holds (a `TargetFilter` in the graveyard owned or
  *    controlled by you), however the effect then moves it.
  *
@@ -123,6 +125,19 @@ object GraveyardSynergy {
             // Caller, Scarred Vinebreeder): the atom's `zone` is the payer's own, with no `player` beside it.
             // A cost that may take any player's graveyard (Night Soil) is graveyard hate, not a payoff.
             if (node is CostAtom.ExileFrom) return node.zone == Zone.GRAVEYARD && !node.anyPlayersZone
+            // "Exile X / one or more creature cards from your graveyard" (Corpseweft, Winter, Cursed
+            // Rider, Necropolis Fiend): the variable-count twin, always the payer's own graveyard.
+            if (node is com.wingedsheep.sdk.scripting.AbilityCost.ExileXFromGraveyard) return true
+            // A self-zone permission's price change ("if you pay {1} more to cast it for each other
+            // creature card in your graveyard", Risen Executioner) taxes a stocked graveyard; it never
+            // cashes one in, so the permission is read without it.
+            if (node is com.wingedsheep.sdk.scripting.MayCastSelfFromZones && node.costModification != null) {
+                return visitFields(node.copy(costModification = null))
+            }
+            // "The number of creature cards in all graveyards" (Lhurgoyf, Nighthowler, Cruel Somnophage)
+            // grows with our own graveyard as much as anyone's; the `player = You` count is read by the
+            // zone-field walk below.
+            if (node is DynamicAmount.Count && node.zone == Zone.GRAVEYARD && node.player == Player.Each) return true
             // A destination fills a graveyard; it never consumes that resource.
             if (node is com.wingedsheep.sdk.scripting.effects.CardDestination) return false
             if (node is ChooseActionEffect && isTutorWithGraveyardFallback(node)) return false

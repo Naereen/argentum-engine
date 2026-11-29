@@ -1049,6 +1049,13 @@ data class PutOntoBattlefieldThen(
  *                  [EntersWithDynamicCounters] carries: the source's own entry path skips an
  *                  `otherOnly` effect, so the source can never counter itself as it enters. Leave
  *                  false for a group effect that also covers the source's own entry.
+ * @param placedBy Who *puts* the counters on (CR 122.6a) — [Player.You] (the entering permanent's
+ *                  controller, the default) or [Player.AnOpponent], the opponent who chose to pay
+ *                  Tribute (CR 702.104a: "That player may put an additional N +1/+1 counters on it";
+ *                  ruling 2017-04-18: the player chosen to pay tribute puts those counters on it).
+ *                  In multiplayer that is the opponent the controller picked for the `AnOpponent`
+ *                  [EntersWithChoice] (recorded under [ChoiceSlot.OPPONENT]); else the only opponent.
+ *                  Read by placer-scoped replacements and triggers ("if **you** would put counters").
  */
 @SerialName("EntersWithCounters")
 @Serializable
@@ -1061,8 +1068,15 @@ data class EntersWithCounters(
     override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
         filter = GameObjectFilter.Creature.youControl(),
         to = Zone.BATTLEFIELD
-    )
+    ),
+    val placedBy: Player = Player.You,
 ) : ReplacementEffect {
+    init {
+        require(placedBy == Player.You || placedBy == Player.AnOpponent) {
+            "EntersWithCounters.placedBy is You or AnOpponent, not $placedBy"
+        }
+    }
+
     override val description: String = buildString {
         append("If ${appliesTo.description}, it enters with $count ${counterType.printed} counters")
         if (condition != null) append(" if ${condition.description}")
@@ -1151,6 +1165,67 @@ data class EntersWithKeywords(
     }
 }
 
+/**
+ * Permanent enters the battlefield with added [characteristics] (CR 614.1c) — "each other creature
+ * you control enters … as a Mutant in addition to its other types" (Master Biomancer). The static,
+ * printed counterpart of the [com.wingedsheep.sdk.scripting.effects.EntersWithCharacteristics] entry
+ * rider a resolving `MoveToZone` / `MoveCollection` carries (Dance of the Manse), and it applies the
+ * very same changes: card types and subtypes (or replaced creature types) in layer 4, colors in
+ * layer 5, base P/T in layer 7b, each a permanent, entry-timestamped floating effect on the new
+ * object that is stripped when it leaves (CR 400.7). No trigger, no stack: the permanent is that
+ * type from the moment it arrives, so its own "enters" triggers and later entry replacements see it.
+ *
+ * Closest neighbours: [EntersWithKeywords] (the same entry-time grant, but of abilities in layer 6 —
+ * its name and `keywords` field are ability-shaped, so a type axis there would make it lie) and
+ * [EntersAsCopy] (copiable values of another object, not additions on top of the card's own).
+ *
+ * @param characteristics What the entering permanent gains as it enters.
+ * @param condition When non-null, applied only if it holds at entry, judged against the entering
+ *                  permanent (as on [EntersWithKeywords]).
+ * @param selfOnly Only the permanent carrying this effect, as it enters ("this creature enters as …").
+ * @param otherOnly Only *other* permanents matching [appliesTo] ("each other creature you control
+ *                  enters as …"): the carrier's own entry skips it.
+ */
+@SerialName("EntersAs")
+@Serializable
+data class EntersAs(
+    val characteristics: com.wingedsheep.sdk.scripting.effects.EntersWithCharacteristics,
+    val condition: Condition? = null,
+    val selfOnly: Boolean = false,
+    val otherOnly: Boolean = false,
+    override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
+        filter = GameObjectFilter.Creature.youControl(),
+        to = Zone.BATTLEFIELD
+    )
+) : ReplacementEffect {
+    init {
+        require(!(selfOnly && otherOnly)) { "EntersAs can't be both selfOnly and otherOnly" }
+    }
+
+    override val description: String = buildString {
+        append("If ${appliesTo.description}, it enters as ")
+        val c = characteristics
+        val parts = buildList {
+            if (c.power != null) add("${c.power}/${c.toughness}")
+            c.addedColors.forEach { add(it.displayName.lowercase()) }
+            c.creatureSubtypes?.forEach { add(it.value) }
+            c.addedSubtypes.forEach { add(it.value) }
+            c.addedCardTypes.forEach { add(it.name.lowercase()) }
+        }
+        append("a ${parts.joinToString(" ")}")
+        append(if (c.creatureSubtypes != null) " and loses all other creature types" else " in addition to its other types")
+        if (condition != null) append(" if ${condition.description}")
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
+        val newAppliesTo = appliesTo.applyTextReplacement(replacer)
+        val newCondition = condition?.applyTextReplacement(replacer)
+        return if (newAppliesTo !== appliesTo || newCondition !== condition)
+            copy(appliesTo = newAppliesTo, condition = newCondition)
+        else this
+    }
+}
+
 // =============================================================================
 // Damage Replacement Effects
 // =============================================================================
@@ -1177,7 +1252,10 @@ data class EntersWithKeywords(
  * the permanent the damage would have been dealt to. Damage that can't be prevented is dealt, but
  * the prevention still applies to it (CR 615.12): the rider runs with 0 prevented — Purity gains
  * nothing, Nine Lives still gets its incarnation counter. A reflexive "when damage is prevented
- * this way" rider gates itself on a nonzero amount (CR 615.13; Phyrexian Vindicator).
+ * this way" rider gates itself on a nonzero amount (CR 615.13; Phyrexian Vindicator). A rider whose
+ * "that many" counts the damage itself rather than what was prevented reads
+ * [com.wingedsheep.sdk.dsl.DynamicAmounts.wouldBeDamage] — the amount that reached this prevention,
+ * so unpreventable damage still counts in full (Gloom Surgeon).
  *
  * [half] prevents **half** of the damage that reaches this prevention instead of a fixed [amount],
  * rounded up by default ([roundUp]) — Gisela, Blade of Goldnight's "If a source would deal damage to
@@ -1190,11 +1268,16 @@ data class EntersWithKeywords(
  * [com.wingedsheep.sdk.scripting.effects.PreventNextDamageLeavingAmountEffect]; [amount] must be null and
  * [half] false with it. The affected player applies it before any "prevent half" or fixed "prevent N"
  * (CR 616.1 lets them order it), the order that always leaves them the least damage.
+ *
+ * [amount] is a [DynamicAmount] so "prevent X of that damage, where X is …" reads its X the moment
+ * the damage would be dealt, never as a snapshot — Shield of the Avatar's "prevent X of that damage,
+ * where X is the number of creatures you control". It is evaluated with this permanent as the source
+ * and its controller as "you"; a negative X prevents nothing.
  */
 @SerialName("PreventDamage")
 @Serializable
 data class PreventDamage(
-    val amount: Int? = null,  // null = prevent all
+    val amount: DynamicAmount? = null,  // null = prevent all
     override val restrictions: List<Condition> = emptyList(),
     override val appliesTo: EventPattern,
     val onPrevented: Effect? = null,
@@ -1225,8 +1308,10 @@ data class PreventDamage(
             append("all but $allBut of that damage")
         } else if (amount == null) {
             append("that damage")
+        } else if (amount is DynamicAmount.Fixed) {
+            append("${amount.amount} of that damage")
         } else {
-            append("$amount of that damage")
+            append("X of that damage, where X is ${amount.description}")
         }
         onPrevented?.let { append(". ${it.description.replaceFirstChar { c -> c.uppercase() }}") }
     }
@@ -1235,10 +1320,11 @@ data class PreventDamage(
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
         val newRestrictions = restrictions.map { it.applyTextReplacement(replacer) }
         val newOnPrevented = onPrevented?.applyTextReplacement(replacer)
-        val anyChanged = newAppliesTo !== appliesTo || newOnPrevented !== onPrevented ||
+        val newAmount = amount?.applyTextReplacement(replacer)
+        val anyChanged = newAppliesTo !== appliesTo || newOnPrevented !== onPrevented || newAmount !== amount ||
             newRestrictions.zip(restrictions).any { (n, o) -> n !== o }
         return if (anyChanged) {
-            copy(appliesTo = newAppliesTo, restrictions = newRestrictions, onPrevented = newOnPrevented)
+            copy(appliesTo = newAppliesTo, restrictions = newRestrictions, onPrevented = newOnPrevented, amount = newAmount)
         } else this
     }
 }
@@ -2644,9 +2730,12 @@ data class ReplaceLifePaymentWithLibraryExile(
  *                   [com.wingedsheep.sdk.scripting.effects.GrantReplacementEffectEffect] (usually with
  *                   [Duration.NextUse]), which binds the reference to the resolving ability's object
  *                   — a target reference ([EffectTarget.BoundVariable] / [EffectTarget.ContextTarget])
- *                   becomes the [EffectTarget.SpecificEntity] it named. It is read only when granted;
- *                   a printed one (Essence of the Wild's "creatures you control enter as a copy of
- *                   this") isn't wired. [appliesTo] then says which entrants it modifies; there is no
+ *                   becomes the [EffectTarget.SpecificEntity] it named. It may also be **printed** on a
+ *                   permanent with a source-relative reference, read while that permanent is on the
+ *                   battlefield: "Nontoken creatures you control enter as a copy of enchanted
+ *                   creature" (Infinite Reflection, [EffectTarget.EnchantedCreature]). The reference is resolved
+ *                   as each entrant enters and must be on the battlefield then; a printed one is never
+ *                   spent. [appliesTo] then says which entrants it modifies; there is no
  *                   as-enters choice, so `optional` must be false and [copyFilter] is unused
  *                   ([copyFromZone] / [filterByTotalManaSpent] / [exileCopiedCard] are rejected). The copied values
  *                   are the object's as the entrant enters, or as it last existed on the battlefield
@@ -2933,6 +3022,14 @@ enum class ChoiceType {
      */
     OPPONENT,
     /**
+     * Choose a player — any player, the chooser included, e.g. Stuffy Doll: "As Stuffy Doll enters, choose a player." Stored under
+     * [com.wingedsheep.sdk.scripting.ChoiceSlot.PLAYER] as an `EntityChoice` holding the chosen
+     * player's entity id, and read back through
+     * [com.wingedsheep.sdk.scripting.references.Player.ChosenPlayer]. [OPPONENT] is the
+     * opponents-only sibling.
+     */
+    PLAYER,
+    /**
      * Choose a land card name (e.g., Petrified Hamlet: "When this land enters, choose a land
      * card name"). Stored on the permanent in a
      * [com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent] under
@@ -2969,6 +3066,8 @@ enum class ChoiceType {
  *   an artifact card name").
  * - [NONARTIFACT_NONLAND] — every registered card name that is neither an artifact nor a land (Lost
  *   Legacy: "choose a nonartifact, nonland card name").
+ * - [NONCREATURE_NONLAND] — every registered card name that is neither a creature nor a land
+ *   (Council of the Absolute: "choose a noncreature, nonland card name").
  * - [CREATURE] — every registered card name whose type line includes Creature (Infinite
  *   Obliteration: "choose a creature card name").
  * - [ANY] — every registered card name (Sorcerous Spyglass / Pithing Needle: "choose any card
@@ -2981,6 +3080,7 @@ enum class CardNamePool {
     NONBASIC_LAND,
     ARTIFACT,
     NONARTIFACT_NONLAND,
+    NONCREATURE_NONLAND,
     CREATURE,
     ANY;
 
@@ -2992,6 +3092,7 @@ enum class CardNamePool {
             NONBASIC_LAND -> "a nonbasic land card name"
             ARTIFACT -> "an artifact card name"
             NONARTIFACT_NONLAND -> "a nonartifact, nonland card name"
+            NONCREATURE_NONLAND -> "a noncreature, nonland card name"
             CREATURE -> "a creature card name"
             ANY -> "a card name"
         }
@@ -3069,7 +3170,10 @@ data class EntryCharacteristics(
  * and EntersWithCreatureChoice with a single parameterized type.
  *
  * @param choiceType What kind of choice to present
- * @param chooser Who makes the choice (default: controller)
+ * @param chooser Who makes the choice (default: controller). [Player.AnOpponent] is "an opponent of
+ *   your choice" (Tribute, CR 702.104a): with more than one opponent the controller first picks one,
+ *   recorded under [ChoiceSlot.OPPONENT], and that opponent makes the choice; with one, it is asked
+ *   directly.
  *
  * Examples:
  * - Riptide Replicator: `EntersWithChoice(ChoiceType.COLOR)`
@@ -3131,6 +3235,14 @@ data class EntersWithChoice(
      * every other choice type.
      */
     val excludedColors: Set<Color> = emptySet(),
+    /**
+     * When [choiceType] is [ChoiceType.COLOR], how many **distinct** colors are chosen — "As Tablet
+     * of the Guilds enters, choose two colors" is `2`. `1` (the default) records a single color in
+     * [ChoiceSlot.COLOR], read by every "the chosen color" reader; more records the whole set there,
+     * read back by [com.wingedsheep.sdk.scripting.effects.IterationSpace.ChosenColorsOf] ("for each of
+     * the chosen colors …"). Ignored for every other choice type.
+     */
+    val colorCount: Int = 1,
     /**
      * When [choiceType] is [ChoiceType.CREATURE_ON_BATTLEFIELD], which permanents on the battlefield
      * may be chosen, matched from the entering permanent's controller's point of view (so
@@ -3200,6 +3312,9 @@ data class EntersWithChoice(
         require(cardNameSource == CardNameSource.ANY_CARD || (choiceType == ChoiceType.CARD_NAME && !lookAtOpponentHand)) {
             "cardNameSource applies only to ChoiceType.CARD_NAME, and never with lookAtOpponentHand"
         }
+        require(colorCount == 1 || (choiceType == ChoiceType.COLOR && colorCount in 2..(5 - excludedColors.size))) {
+            "colorCount applies only to ChoiceType.COLOR, between 1 and the number of choosable colors"
+        }
     }
 
     override val description: String = choiceDescription() + (then?.let { ". ${it.description}" } ?: "")
@@ -3208,10 +3323,14 @@ data class EntersWithChoice(
         ChoiceType.COLOR -> {
             val otherThan = if (excludedColors.isEmpty()) "" else
                 " other than " + excludedColors.sortedBy { it.ordinal }.joinToString(" or ") { it.displayName.lowercase() }
+            val what = when (colorCount) {
+                1 -> "a color"
+                else -> "${com.wingedsheep.sdk.scripting.util.numberToWord(colorCount)} colors"
+            }
             if (chooser == Player.AnOpponent) {
-                "As this permanent enters, an opponent chooses a color$otherThan"
+                "As this permanent enters, an opponent chooses $what$otherThan"
             } else {
-                "As this permanent enters, choose a color$otherThan"
+                "As this permanent enters, choose $what$otherThan"
             }
         }
         ChoiceType.CREATURE_TYPE -> if (chooser == Player.AnOpponent) {
@@ -3251,6 +3370,11 @@ data class EntersWithChoice(
             "As this permanent enters, an opponent chooses an opponent"
         } else {
             "As this permanent enters, choose an opponent"
+        }
+        ChoiceType.PLAYER -> if (chooser == Player.AnOpponent) {
+            "As this permanent enters, an opponent chooses a player"
+        } else {
+            "As this permanent enters, choose a player"
         }
         ChoiceType.CARD_NAME -> if (cardNameSource == CardNameSource.OPPONENTS_REVEALED_HANDS) {
             val chooses = if (chooser == Player.AnOpponent) "An opponent chooses" else "You choose"
@@ -3548,7 +3672,8 @@ data class ReplaceDamageWithCounters(
 }
 
 /**
- * Prevent matched damage and mill [multiplier] times that many cards — [miller] does the milling.
+ * Replace matched damage with a mill of [multiplier] times that many cards — [miller] does the milling;
+ * a prevention effect unless [prevents] is false.
  *
  * Models The Mindskinner (DSK): "If a source you control would deal damage to an opponent, prevent
  * that damage and each opponent mills that many cards" (the defaults), and Angel of Suffering (SNC):
@@ -3560,9 +3685,18 @@ data class ReplaceDamageWithCounters(
  * not just the damaged one — the printed "each opponent") or [Player.You]. ("The damaged player
  * mills" is [ReplaceDamageWithCounters.damagedPlayerMills].)
  *
+ * [Player.TriggeringPlayer] is "that player" — the damaged player, so the replacement declines when
+ * the damage is headed for a permanent.
+ *
  * The mill is part of the same prevention effect, not a trigger. Per both cards' rulings, damage
  * that **can't be prevented** is still dealt in full, and the mill still happens; damage that can be
  * prevented is prevented even when the library is too small to mill the full count.
+ *
+ * [prevents] = false is the "instead" form (CR 614.1a), not a prevention effect: the damage is
+ * replaced by the mill even when it can't be prevented. Undead Alchemist (ISD): "If a Zombie you
+ * control would deal combat damage to a player, instead that player mills that many cards" —
+ * `DamageEvent(recipient = AnyPlayer, source = Zombie you control, damageType = Combat)`,
+ * `miller = Player.TriggeringPlayer`, `prevents = false`.
  */
 @SerialName("ReplaceDamageWithMill")
 @Serializable
@@ -3571,7 +3705,8 @@ data class ReplaceDamageWithMill(
         recipient = Recipient.Opponent
     ),
     val miller: Player = Player.EachOpponent,
-    val multiplier: Int = 1
+    val multiplier: Int = 1,
+    val prevents: Boolean = true
 ) : ReplacementEffect {
     init {
         require(miller in SUPPORTED_MILLERS) { "ReplaceDamageWithMill.miller must be one of $SUPPORTED_MILLERS, was $miller" }
@@ -3579,9 +3714,14 @@ data class ReplaceDamageWithMill(
     }
 
     override val description: String = buildString {
-        append("If ${appliesTo.description}, prevent that damage and ")
+        append("If ${appliesTo.description}, ")
+        append(if (prevents) "prevent that damage and " else "instead ")
         append(
-            if (miller == Player.You) "you mill" else "each opponent mills"
+            when (miller) {
+                Player.You -> "you mill"
+                Player.TriggeringPlayer -> "that player mills"
+                else -> "each opponent mills"
+            }
         )
         append(if (multiplier == 2) " twice that many cards" else if (multiplier > 2) " $multiplier times that many cards" else " that many cards")
     }
@@ -3593,7 +3733,7 @@ data class ReplaceDamageWithMill(
 
     companion object {
         private val SUPPORTED_MILLERS: Set<Player> =
-            setOf(Player.EachOpponent, Player.You)
+            setOf(Player.EachOpponent, Player.You, Player.TriggeringPlayer)
     }
 }
 

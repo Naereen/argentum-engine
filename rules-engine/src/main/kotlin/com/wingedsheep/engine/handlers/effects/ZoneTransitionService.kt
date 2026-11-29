@@ -98,8 +98,10 @@ data class ZoneEntryOptions(
     /** "As this enters, choose …" answers made before the move ([EffectEntryChoices]). */
     val entryChoices: Map<com.wingedsheep.sdk.scripting.ChoiceSlot, com.wingedsheep.engine.state.components.battlefield.ChoiceValue> = emptyMap(),
     /**
-     * The entrant's [com.wingedsheep.sdk.scripting.EntersOnlyIfPaid] cost was paid before the move
-     * ([EntryPayment]). Without it such a card goes to its owner's graveyard instead of entering.
+     * The entrant's as-enters payment was made before the move ([EffectEntryPayments]): its
+     * [com.wingedsheep.sdk.scripting.EntersOnlyIfPaid] cost — without it such a card goes to its
+     * owner's graveyard instead of entering — or a shock land's life
+     * ([com.wingedsheep.sdk.scripting.EntersTapped.payLifeCost]) — without it the land enters tapped.
      */
     val paidToEnter: Boolean = false,
     /**
@@ -522,7 +524,7 @@ class ZoneTransitionService(
         if (actualDestZone == Zone.BATTLEFIELD && fromZone != Zone.BATTLEFIELD &&
             !options.paidToEnter && !options.faceDown &&
             EntryPayment.enteringCost(
-                options.entryCounterReplacementState ?: state, entityId, options.entryCopy, cardRegistry, predicateEvaluator
+                options.entryCounterReplacementState ?: state, entityId, options.entryCopy, cardRegistry, predicateEvaluator, options.controllerId
             ) != null
         ) {
             if (fromZone == Zone.GRAVEYARD) {
@@ -676,6 +678,7 @@ class ZoneTransitionService(
                 cardDefinitionId = cardComponent.cardDefinitionId,
                 numberChoices = com.wingedsheep.engine.state.components.stack.numberChoicesOf(state, entityId),
                 textChoices = com.wingedsheep.engine.state.components.stack.textChoicesOf(state, entityId),
+                colorChoices = com.wingedsheep.engine.state.components.stack.colorChoicesOf(state, entityId),
                 copiableCard = container.copiableCardComponent(),
                 copiableNumericKeywords = container.copiableNumericKeywords(cardRegistry),
                 copiableDoubleFaced = container.copiableDoubleFacedComponent { it },
@@ -688,6 +691,7 @@ class ZoneTransitionService(
                 wasModified = lastKnownWasModified,
                 wasCast = container.has<com.wingedsheep.engine.state.components.battlefield.WasCastComponent>(),
                 wasRingBearer = com.wingedsheep.engine.mechanics.targeting.SourceKindProtection.isRingBearer(state, entityId),
+                wasMonstrous = container.has<com.wingedsheep.engine.state.components.battlefield.MonstrousComponent>(),
                 castFromZone = com.wingedsheep.engine.state.components.stack.castFromZoneOf(container),
                 enteredFromZone = container.get<
                     com.wingedsheep.engine.state.components.battlefield.EnteredFromZoneComponent
@@ -807,6 +811,14 @@ class ZoneTransitionService(
                 newState = newState.updateEntity(entityId) { c ->
                     c.without<com.wingedsheep.engine.state.components.identity.ExiledFromZoneComponent>()
                 }
+            }
+            // A look grant ("you may look at that card for as long as it remains exiled", or a
+            // latched "you may look at cards exiled with this") lasts only while the card stays
+            // exiled; the entity id is reused, so a later face-down exile must not inherit it
+            // (CR 400.7). The non-ZoneTransition exits above (cast from exile, linked-exile
+            // return, meld) strip it themselves; an exile → exile move is a new object too.
+            if (entityContainer != null && entityContainer.has<com.wingedsheep.engine.state.components.identity.MayLookAtInExileComponent>()) {
+                newState = newState.updateEntity(entityId) { c -> c.without<com.wingedsheep.engine.state.components.identity.MayLookAtInExileComponent>() }
             }
             // A suspended card that leaves exile by any non-cast path (returned to hand,
             // shuffled in, exiled elsewhere) is no longer suspended (CR 702.62b). The cast
@@ -1114,7 +1126,7 @@ class ZoneTransitionService(
                     newState, entityId, options.entryCounterReplacementState
                 )
                 val grantedCopy = com.wingedsheep.engine.handlers.effects.copy
-                    .GrantedEntryCopy.find(copyView, entityId, predicateEvaluator)
+                    .GrantedEntryCopy.find(copyView, entityId, predicateEvaluator, destControllerId)
                 var grantedChoice: com.wingedsheep.engine.handlers.effects.copy.EntryCopyChoice? = null
                 if (grantedCopy != null) {
                     val (choice, decided) = com.wingedsheep.engine.handlers.effects.copy.GrantedEntryCopy
@@ -2004,7 +2016,7 @@ class ZoneTransitionService(
         // return from exile, a search-library move — arrives here, and until this call each of
         // them entered untapped no matter what the card said.
         val selfEntersTapped = !options.faceDown &&
-            selfEntersTapped(replacementView, entityId, controllerId)
+            selfEntersTapped(replacementView, entityId, controllerId, options.paidToEnter)
         val withTapResolved = when {
             // "Instead it enters tapped and attacking" (PermanentsEnterTapped.attackDefender —
             // Kira Nerys, Firebrand): a tapped-and-attacking entry, so — like options.tappedAndAttacking
@@ -2053,13 +2065,11 @@ class ZoneTransitionService(
      *  - **plain** ("This land enters tapped.") — always applies;
      *  - **`unlessCondition`** ("… unless you control two or more other lands.") — applies when the
      *    condition evaluates **false**, the same polarity the cast path uses in `StackResolver`;
-     *  - **`payLifeCost`** (shock lands: "… unless you pay 2 life.") — a *player decision*, and
-     *    [moveToZone] has nowhere to pause. It resolves fail-closed to **tapped**: the outcome a
-     *    player who declines to pay gets. Offering the choice needs a continuation in the two
-     *    off-stack executors (`MoveToZoneEffectExecutor`, `MoveCollectionExecutor`) the way
-     *    `StackResolver` offers it for a resolving permanent spell; until then a reanimated or
-     *    fetched shock land enters tapped without being asked, rather than silently untapped as it
-     *    did before this method consulted the clause at all.
+     *  - **`payLifeCost`** (shock lands: "… you may pay 2 life. If you don't, it enters tapped.")
+     *    — a *player decision*, and [moveToZone] has nowhere to pause. The effect executors ask it
+     *    before the move ([EffectEntryPayments]) and pass the answer as
+     *    [ZoneEntryOptions.paidToEnter] ([paidLife]); an entry that was never asked (a duration
+     *    return) resolves fail-closed to **tapped**, the outcome of declining.
      *
      * The card definition is re-read from [state] rather than taken from the caller's snapshot so
      * a double-faced card that reverted to its front face on the way in is asked about the face
@@ -2070,6 +2080,7 @@ class ZoneTransitionService(
         state: GameState,
         entityId: EntityId,
         controllerId: EntityId,
+        paidLife: Boolean,
     ): Boolean {
         val cardDefinitionId = state.getEntity(entityId)?.get<CardComponent>()?.cardDefinitionId
             ?: return false
@@ -2083,6 +2094,7 @@ class ZoneTransitionService(
         if (EntryCharacteristics.wouldLoseAllAbilities(state, entityId, controllerId, cardRegistry, predicateEvaluator)) {
             return false
         }
+        if (entersTapped.payLifeCost != null) return !paidLife
         val unlessCondition = entersTapped.unlessCondition ?: return true
         return !conditionEvaluator.evaluate(
             state,

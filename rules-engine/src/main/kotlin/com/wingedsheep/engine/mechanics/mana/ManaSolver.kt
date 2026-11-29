@@ -14,6 +14,7 @@ import com.wingedsheep.engine.mechanics.mana.withSpendingColors
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
+import com.wingedsheep.engine.legalactions.utils.CastPermissionUtils
 import com.wingedsheep.engine.legalactions.utils.donorCardsActivatedAbilities
 import com.wingedsheep.engine.legalactions.utils.donorGrantReaches
 import com.wingedsheep.engine.otaria.OtariaEncounterMana
@@ -455,6 +456,23 @@ class ManaSolver private constructor(
     // Auto-tap asks the same kernel the enumerators and ActivateAbilityHandler do, so it never taps
     // a mana ability they would refuse (or skips one they would allow).
     private val legality = LegalityKernel(cardRegistry, conditionEvaluator)
+
+    // The activation locks and taxes a mana ability obeys (Phyrexian Revoker, Oppressive Rays) are
+    // read by the same CastPermissionUtils the enumerators and ActivateAbilityHandler use.
+    private val castPermissions by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        CastPermissionUtils(cardRegistry, predicateEvaluator, conditionEvaluator)
+    }
+
+    // One payment check runs several source walks over the same state; they share one gate so its
+    // battlefield scan and per-source verdicts are paid once per (state, player), not once per walk.
+    @Volatile private var lastActivationGate: ManaAbilityActivationGate? = null
+
+    /** The "may auto-pay tap this source" check — see [ManaAbilityActivationGate]. */
+    private fun manaActivationGate(state: GameState, playerId: EntityId): ManaAbilityActivationGate {
+        lastActivationGate?.takeIf { it.isFor(state, playerId) }?.let { return it }
+        return ManaAbilityActivationGate(state, playerId, cardRegistry, predicateEvaluator) { castPermissions }
+            .also { lastActivationGate = it }
+    }
 
     /** The five subtypes that grant a land its intrinsic `{T}: Add …` mana ability (CR 305.6). */
     private val basicLandSubtypeNames = setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
@@ -1641,8 +1659,8 @@ class ManaSolver private constructor(
         // (accounts for control-changing effects like Annex)
         val battlefieldCards = projected.getBattlefieldControlledBy(playerId) + borrowed.keys
 
+        val gate = manaActivationGate(state, playerId)
         return battlefieldCards.mapNotNull { entityId ->
-            if (!state.manaAbilitySourceAllowed(playerId, entityId, predicateEvaluator)) return@mapNotNull null
             if (spellContext != null && OtariaEncounterMana.isEncounter(state, playerId) &&
                 (spellContext.assignedPermanent == null ||
                     OtariaEncounterMana.sourceOwner(state, playerId, entityId) != spellContext.assignedPermanent)
@@ -1651,6 +1669,7 @@ class ManaSolver private constructor(
 
             // Must be untapped
             if (container.has<TappedComponent>()) return@mapNotNull null
+            if (!gate.allows(entityId)) return@mapNotNull null
 
             val card = container.get<CardComponent>() ?: return@mapNotNull null
 
@@ -3373,11 +3392,12 @@ class ManaSolver private constructor(
         // Track which non-source permanents have already been "consumed" by a TapPermanents activation
         val consumedIds = mutableSetOf<EntityId>()
 
+        val gate = manaActivationGate(state, playerId)
         for (entityId in battlefieldCards) {
-            if (!state.manaAbilitySourceAllowed(playerId, entityId, predicateEvaluator)) continue
             val container = state.getEntity(entityId) ?: continue
             val card = container.get<CardComponent>() ?: continue
             val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
+            if (!gate.allows(entityId)) continue
 
             // Skip own abilities that have been stripped by a continuous effect (Humility, Noggle the Mind, etc.)
             if (projected.hasLostManaAbilities(entityId)) continue
@@ -3470,11 +3490,12 @@ class ManaSolver private constructor(
         val runtimeGrants = runtimeGrantedManaAbilities(state)
         var total = TapPermanentsBonusMana()
 
+        val gate = manaActivationGate(state, playerId)
         for (entityId in projected.getBattlefieldControlledBy(playerId)) {
-            if (!state.manaAbilitySourceAllowed(playerId, entityId, predicateEvaluator)) continue
             val container = state.getEntity(entityId) ?: continue
             // Face-down permanents have no abilities (CR 708.2).
             if (container.has<FaceDownComponent>()) continue
+            if (!gate.allows(entityId)) continue
             val card = container.get<CardComponent>() ?: continue
 
             val ownAbilities = if (projected.hasLostManaAbilities(entityId)) emptyList()
@@ -3687,12 +3708,13 @@ class ManaSolver private constructor(
         val bySource = mutableMapOf<EntityId, TapPermanentsBonusMana>()
         val runtimeGrants = runtimeGrantedManaAbilities(state)
 
+        val gate = manaActivationGate(state, playerId)
         for (entityId in battlefieldCards) {
-            if (!state.manaAbilitySourceAllowed(playerId, entityId, predicateEvaluator)) continue
             val container = state.getEntity(entityId) ?: continue
 
             // Already tapped → can't pay the {T} sub-cost.
             if (container.has<TappedComponent>()) continue
+            if (!gate.allows(entityId)) continue
 
             val card = container.get<CardComponent>() ?: continue
             // Own abilities stripped by Humility / similar — skip the printed mana ability; an
@@ -3815,10 +3837,11 @@ class ManaSolver private constructor(
 
         val consumedIds = mutableSetOf<EntityId>()
 
+        val gate = manaActivationGate(state, playerId)
         for (entityId in battlefieldCards) {
-            if (!state.manaAbilitySourceAllowed(playerId, entityId, predicateEvaluator)) continue
             val container = state.getEntity(entityId) ?: continue
             if (container.has<TappedComponent>()) continue
+            if (!gate.allows(entityId)) continue
             val card = container.get<CardComponent>() ?: continue
             val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
             if (projected.hasLostManaAbilities(entityId)) continue

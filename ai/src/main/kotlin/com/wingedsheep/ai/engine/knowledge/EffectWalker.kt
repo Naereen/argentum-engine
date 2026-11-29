@@ -1,5 +1,7 @@
 package com.wingedsheep.ai.engine.knowledge
 
+import com.wingedsheep.sdk.scripting.predicates.StatePredicate
+import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.engine.handlers.effects.composite.asConditional
 import com.wingedsheep.engine.handlers.effects.composite.asMayDecide
 import com.wingedsheep.sdk.scripting.GameObjectFilter
@@ -19,10 +21,13 @@ import com.wingedsheep.sdk.scripting.effects.ChooseActionEffect
 import com.wingedsheep.sdk.scripting.effects.CardSource
 import com.wingedsheep.sdk.scripting.effects.CompositeEffect
 import com.wingedsheep.sdk.scripting.effects.FilterCollectionEffect
+import com.wingedsheep.sdk.scripting.effects.FlipCoinEffect
 import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.SelectFromCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.ConditionalOnCollectionEffect
+import com.wingedsheep.sdk.scripting.effects.ChooseColorThenEffect
+import com.wingedsheep.sdk.scripting.effects.ChooseNumberThenEffect
 import com.wingedsheep.sdk.scripting.effects.ConniveEffect
 import com.wingedsheep.sdk.scripting.effects.LearnEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
@@ -56,6 +61,11 @@ import com.wingedsheep.sdk.scripting.targets.TargetRequirement
  *    would hide the pipeline's `DrawCardsEffect` from every conniving or learning card and silently
  *    move their ratings and intent tags — the wrapper was introduced after this walk existed, and
  *    descending is what keeps the numbers identical to the pre-wrapper composite.
+ *  - **A choice made at resolution that only parameterises its body.** [ChooseColorThenEffect]
+ *    ("choose a color, then …") picks the color and runs `then` with it; what the card does is the
+ *    body (Center Soul's protection grant), so the walk reads `then`.
+ *    [ChooseNumberThenEffect] ("move any number of +1/+1 counters", Bioshift, Scrounging Bandar)
+ *    is the same shape for a number: the body is the card, the number only sizes it.
  *  - **Everything else is a leaf**, including [ConditionalOnCollectionEffect] (which
  *    [payoffLeaves] and the rater's fold open onto both branches), [com.wingedsheep.sdk.scripting.effects.ModalEffect]
  *    modes, `ForEach` bodies and pipeline stages. Each consumer opens those in its own leaf instead:
@@ -133,6 +143,8 @@ object EffectWalker {
         if (effect is CreateTokenBatchEffect) return f.composite(effect.groups.map { fold(it, f) })
         if (effect is ConniveEffect) return fold(effect.body, f)
         if (effect is LearnEffect) return fold(effect.body, f)
+        if (effect is ChooseColorThenEffect) return fold(effect.then, f)
+        if (effect is ChooseNumberThenEffect) return fold(effect.then, f)
         return f.leaf(effect)
     }
 
@@ -198,6 +210,8 @@ object EffectWalker {
         val activationManaValue: Int = 0,
         /** A trigger that fires at the start of its controller's turn — see [firesWithItsTurnAhead]. */
         val turnAhead: Boolean = false,
+        /** A trigger whose triggering entity is always an opponent's creature — see [triggersOnOpposingCreature]. */
+        val opposingTriggeringEntity: Boolean = false,
     )
 
     /**
@@ -249,7 +263,7 @@ object EffectWalker {
     fun slots(script: CardScript): List<Slot> = buildList {
         script.spellEffect?.let { add(Slot(it, Origin.SPELL, script.targetRequirements)) }
         script.triggeredAbilities.forEach {
-            add(Slot(readableEffect(it), Origin.TRIGGERED, listOfNotNull(it.targetRequirement) + it.additionalTargetRequirements, turnAhead = firesWithItsTurnAhead(it)))
+            add(Slot(readableEffect(it), Origin.TRIGGERED, listOfNotNull(it.targetRequirement) + it.additionalTargetRequirements, turnAhead = firesWithItsTurnAhead(it), opposingTriggeringEntity = triggersOnOpposingCreature(it)))
         }
         script.sagaChapters.sortedBy { it.chapter }.forEach {
             add(Slot(it.effect, Origin.TRIGGERED, chapterTargets(it), turnAhead = true))
@@ -257,6 +271,25 @@ object EffectWalker {
         script.activatedAbilities
             .filterNot { it.isManaAbility }
             .forEach { add(Slot(it.effect, Origin.ACTIVATED, it.targetRequirements, activationManaValue(it.cost))) }
+    }
+
+    /**
+     * Whether [trigger]'s triggering entity is always a creature an opponent controls: "whenever a
+     * creature attacks you or a planeswalker you control" (Lost in the Woods) — only an opponent's
+     * creature can attack us — or an attack or block trigger filtered to an opponent's creatures.
+     * An effect aimed at "that creature" then lands on the opponent's side, as one aimed at a
+     * target creature an opponent controls would.
+     */
+    fun triggersOnOpposingCreature(trigger: TriggeredAbility): Boolean {
+        if (trigger.binding != TriggerBinding.ANY && trigger.binding != TriggerBinding.OTHER) return false
+        val filter = when (val pattern = trigger.trigger) {
+            is EventPattern.AttackEvent -> pattern.filter
+            is EventPattern.BlockEvent -> pattern.filter.takeUnless { pattern.batch }
+            else -> null
+        } ?: return false
+        return filter.controllerPredicate == ControllerPredicate.ControlledByOpponent ||
+            (trigger.trigger is EventPattern.AttackEvent &&
+                StatePredicate.IsAttackingYouOrYourPlaneswalkers in filter.statePredicates)
     }
 
     /**
@@ -336,10 +369,15 @@ object EffectWalker {
      * doing a thing N times is for what the thing is for, and N is only how much. So does a
      * do-while ([RepeatWhileEffect], Ad Nauseam's "you may repeat this process"): whether it goes
      * round again is the loop's condition, what each round does is the card's payoff.
+     * A coin flip ([FlipCoinEffect], Volatile Rig, Skittish Valesk) opens onto both its won and
+     * lost branches the same way: the coin only picks which one happens.
      *
      * The static readers that ask what a card is *for* ([CardIntentAnalyzer], [TargetPolarityAnalyzer])
      * read this walk. [leaves] keeps stopping at the gate, because widening it would move the rater's
-     * numbers — the same reason it stops at modes and `ForEach` bodies.
+     * numbers — the same reason it stops at modes and `ForEach` bodies. One rater input reads this
+     * walk on purpose: `LimitedCardRater.pipelineScore`'s reanimation check
+     * (`CardIntentAnalyzer.putsChosenTargetsOntoOurBattlefield`), because a return behind a price we
+     * choose to pay (Alesha, Who Smiles at Death) is still the card's recursion payoff.
      */
     fun payoffLeaves(effect: Effect): List<Effect> = leaves(effect).flatMap { leaf ->
         when {
@@ -347,12 +385,24 @@ object EffectWalker {
                 listOfNotNull(leaf.ifNotEmpty, leaf.ifEmpty).flatMap { payoffLeaves(it) }
             leaf is RepeatDynamicTimesEffect -> payoffLeaves(leaf.body)
             leaf is RepeatWhileEffect -> payoffLeaves(leaf.body)
+            leaf is FlipCoinEffect -> listOfNotNull(leaf.wonEffect, leaf.lostEffect).flatMap { payoffLeaves(it) }
             leaf is ChooseActionEffect && choosesOwnBranch(leaf) ->
                 leaf.choices.flatMap { payoffLeaves(it.effect) }
             leaf !is GatedEffect || leaf.decisionMaker != null -> listOf(leaf)
             else -> listOfNotNull(leaf.then, leaf.otherwise).flatMap { payoffLeaves(it) }
         }
     }
+
+    /**
+     * [leaves] plus what every delayed trigger among them does when it fires, recursively — for a
+     * reader that follows a collection the scheduling ability gathers into the delayed trigger
+     * that moves it (`carryCollections`): "return that card … at the beginning of your next
+     * upkeep" (Rescue from the Underworld) is still a return of the gathered card.
+     */
+    fun leavesThroughDelayed(effect: Effect, walk: (Effect) -> List<Effect> = ::leaves): List<Effect> =
+        walk(effect).flatMap { leaf ->
+            if (leaf is CreateDelayedTriggerEffect) listOf(leaf) + leavesThroughDelayed(leaf.effect, walk) else listOf(leaf)
+        }
 
     /**
      * Whether the card's controller picks a [ChooseActionEffect]'s branch. Then every branch is

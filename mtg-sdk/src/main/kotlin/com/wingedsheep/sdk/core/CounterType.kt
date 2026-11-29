@@ -347,6 +347,13 @@ value class CounterType(val name: String) {
         val DOOM = CounterType("DOOM")
 
         /**
+         * Despair counter (AVR — Descent into Madness). Passive counter accumulated one-per-upkeep; the
+         * same resolution reads the count to size how many cards each player exiles, falling back to the
+         * enchantment's last-known count if it has left the battlefield. No inherent rule.
+         */
+        val DESPAIR = CounterType("DESPAIR")
+
+        /**
          * Possession counter (DSK — Unwilling Vessel). Passive storage counter with no inherent rule;
          * Eerie triggers accumulate it (an enchantment you control entering / fully unlocking a Room
          * each add one) and the card's dies trigger reads the count to size the X/X Spirit token it
@@ -617,6 +624,20 @@ value class CounterType(val name: String) {
          * card that uses it reads its own count back through `Conditions.SourceCounterCountAtLeast`.
          */
         val HUNGER = CounterType("HUNGER")
+
+        /**
+         * Petrification counter (M13 — Xathrid Gorgon). A pure marker with no rule of its own, like
+         * [HUNGER]: the Gorgon's ability grants defender, the artifact type, colorlessness and the
+         * activation ban as separate permanent effects, so removing the counter changes nothing.
+         */
+        val PETRIFICATION = CounterType("PETRIFICATION")
+
+        /**
+         * Pressure counter (M13 — Hellion Crucible). Passive tally with no rule of its own: one
+         * ability adds them, and the token ability's cost removes two
+         * ([com.wingedsheep.sdk.dsl.Costs.RemoveCounterFromSelf]).
+         */
+        val PRESSURE = CounterType("PRESSURE")
 
         /**
          * Age counter (CR 702.24, cumulative upkeep). Each upkeep the cumulative upkeep trigger puts one on
@@ -996,6 +1017,34 @@ value class CounterType(val name: String) {
          */
         val CRYSTAL = CounterType("CRYSTAL")
 
+        /**
+         * Manifestation counter (BNG — Arbiter of the Ideal). A memory aid with no inherent rule:
+         * the card Arbiter puts onto the battlefield enters with one, and is an enchantment in
+         * addition to its other types whether or not the counter is still there.
+         */
+        val MANIFESTATION = CounterType("MANIFESTATION")
+
+        /**
+         * Blaze counter (GTC — Five-Alarm Fire). Passive storage counter with no inherent rule: the
+         * enchantment's own "whenever a creature you control deals combat damage" trigger accumulates
+         * one per creature, and removing five is the cost of its 5-damage ability.
+         */
+        val BLAZE = CounterType("BLAZE")
+
+        /**
+         * Filibuster counter (RTR — Azor's Elocutors). Passive tally with no inherent rule: the
+         * creature's upkeep trigger adds one and wins the game at five, and each source that deals
+         * damage to its controller removes one.
+         */
+        val FILIBUSTER = CounterType("FILIBUSTER")
+
+        /**
+         * Eyeball counter (DKA — Jar of Eyeballs). Passive tally with no inherent rule: the artifact's
+         * own "whenever a creature you control dies" trigger adds two, and removing all of them is the
+         * cost of its look-at-the-top-X ability.
+         */
+        val EYEBALL = CounterType("EYEBALL")
+
         /** Every counter kind the SDK names, in declaration order. */
         val KNOWN: List<CounterType> = listOf(
             PLUS_ONE_PLUS_ONE,
@@ -1083,6 +1132,7 @@ value class CounterType(val name: String) {
             SOUL,
             DIVINITY,
             DOOM,
+            DESPAIR,
             POSSESSION,
             FIRE,
             CONQUEROR,
@@ -1113,6 +1163,8 @@ value class CounterType(val name: String) {
             HONE,
             STORAGE,
             HUNGER,
+            PETRIFICATION,
+            PRESSURE,
             AGE,
             SLIME,
             OIL,
@@ -1169,6 +1221,10 @@ value class CounterType(val name: String) {
             FEEDING,
             ISOLATION,
             CRYSTAL,
+            MANIFESTATION,
+            BLAZE,
+            FILIBUSTER,
+            EYEBALL,
         )
 
         /**

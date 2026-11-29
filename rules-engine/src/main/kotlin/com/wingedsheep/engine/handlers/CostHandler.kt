@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.handlers
 
+import com.wingedsheep.engine.mechanics.stack.SpellCounterer
 import com.wingedsheep.engine.handlers.actions.ability.extractTapXPermanentsCost
 import com.wingedsheep.engine.handlers.actions.ability.excludingSourceFromTapPool
 import com.wingedsheep.engine.handlers.actions.ability.hasTapCost
@@ -10,6 +11,7 @@ import com.wingedsheep.sdk.scripting.effects.ZonePlacement
 import com.wingedsheep.engine.state.LifePaymentPurpose
 
 import com.wingedsheep.engine.mechanics.cost.SharedCreatureTypeTapCost
+import com.wingedsheep.engine.mechanics.cost.SameNameDiscardCost
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.engine.handlers.costs.CostAtomAmounts
 import com.wingedsheep.engine.mechanics.cost.PlayerCounterPayment
@@ -52,7 +54,11 @@ import com.wingedsheep.sdk.scripting.values.DynamicAmount
 /**
  * Validates and pays costs for spells and abilities.
  */
-class CostHandler(private val zones: ZoneTransitionService) {
+class CostHandler(
+    private val zones: ZoneTransitionService,
+    /** Exiles a spell paid as an "exile a spell you control" cost, as "exile target spell" would. */
+    private val spellCounterer: SpellCounterer,
+) {
     /** The engine's evaluator, for the cost kinds that filter what can pay them. */
     val predicateEvaluator: PredicateEvaluator get() = zones.predicateEvaluator
 
@@ -119,8 +125,11 @@ class CostHandler(private val zones: ZoneTransitionService) {
                 (attachedManaCostAtom(state, sourceId)),
                 sourceId, controllerId, manaPool, lifePurpose, abilityContext
             )
-            // Likewise lowered against the source itself; un-lowered only when the source has no
-            // mana cost, which can't be paid (CR 118.6).
+            // Lowered against the chosen card once the payer picks it; until then its price is
+            // unknown, and the choice pause offers only the cards whose cost is affordable.
+            is AbilityCost.ExiledCardManaCost -> true
+            // Lowered against the source itself, like AttachedPermanentManaCost; un-lowered only
+            // when the source has no mana cost, which can't be paid (CR 118.6).
             is AbilityCost.OwnManaCost -> ownManaCostOrNull(state, sourceId)?.let {
                 canPayAtom(state, CostAtom.Mana(it), sourceId, controllerId, manaPool, lifePurpose, abilityContext)
             } ?: false
@@ -312,6 +321,8 @@ class CostHandler(private val zones: ZoneTransitionService) {
             is AbilityCost.AttachedPermanentManaCost -> payAtom(
                 state, attachedManaCostAtom(state, sourceId), sourceId, controllerId, manaPool, choices, abilityContext
             )
+            is AbilityCost.ExiledCardManaCost ->
+                CostPaymentResult.failure("Choose the card to exile before paying its mana cost")
             is AbilityCost.OwnManaCost -> ownManaCostOrNull(state, sourceId)?.let {
                 payAtom(state, CostAtom.Mana(it), sourceId, controllerId, manaPool, choices, abilityContext)
             } ?: CostPaymentResult.failure("It has no mana cost to pay")
@@ -857,7 +868,9 @@ class CostHandler(private val zones: ZoneTransitionService) {
         }
         is CostAtom.Discard -> {
             val handZone = ZoneKey(controllerId, Zone.HAND)
-            findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId).size >= atom.count
+            SameNameDiscardCost.eligible(
+                state, atom, findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId)
+            ).size >= atom.count
         }
         is CostAtom.ExileFrom -> {
             // "from a single graveyard" (Night Soil): affordability is per-zone, not pooled —
@@ -1044,6 +1057,9 @@ class CostHandler(private val zones: ZoneTransitionService) {
                 ).toSet()
                 if (chosen.distinct().size != chosen.size || chosen.any { it !in eligible }) {
                     return CostPaymentResult.failure("Must choose ${atom.count} matching card(s) in hand to discard")
+                }
+                if (!SameNameDiscardCost.satisfiedBy(state, atom, chosen)) {
+                    return CostPaymentResult.failure("The discarded cards must have the same name")
                 }
                 chosen
             }
@@ -1779,6 +1795,15 @@ class CostHandler(private val zones: ZoneTransitionService) {
 
         for (cardId in toExile) {
             val owner = ownerOf.getValue(cardId)
+            if (fromZone == Zone.STACK) {
+                // Exiled the way "exile target spell" exiles one: off the stack, not countered,
+                // so it never resolves; a spell's cast-time rider (bestow, prototype) ends with it.
+                val exiled = spellCounterer.exileSpell(newState, cardId, makePlotted = false)
+                exiled.error?.let { return CostPaymentResult.failure(it) }
+                newState = exiled.state
+                events.addAll(exiled.events)
+                continue
+            }
             if (fromZone == Zone.BATTLEFIELD || !atom.exiles) {
                 // A permanent leaving the battlefield is a full zone transition (CR 400.7): its
                 // counters and Auras fall off, a copy reverts, and the departure carries the
@@ -2094,6 +2119,13 @@ class CostHandler(private val zones: ZoneTransitionService) {
     ): Map<EntityId, List<EntityId>> {
         val owners = if (atom.anyPlayersZone) state.turnOrder else listOf(controllerId)
         val excluded = sourceId.takeIf { atom.excludeSelf }
+        // "Exile a spell you control": the one stack, narrowed to the payer's spells.
+        if (atom.zone == Zone.STACK) {
+            return mapOf(
+                controllerId to findMatchingCardsUnified(state, state.spellsControlledBy(controllerId), atom.filter, controllerId, sourceId)
+                    .filter { it != excluded }
+            )
+        }
         return owners.associateWith { owner ->
             findMatchingCardsUnified(state, state.getZone(ZoneKey(owner, atom.zone)), atom.filter, controllerId, sourceId)
                 .filter { it != excluded }
@@ -2211,3 +2243,4 @@ data class CostPaymentChoices(
  */
 internal fun ownManaCostOrNull(state: GameState, sourceId: EntityId): com.wingedsheep.sdk.core.ManaCost? =
     state.getEntity(sourceId)?.get<CardComponent>()?.manaCost?.takeIf { it.symbols.isNotEmpty() }?.withXAs(0)
+

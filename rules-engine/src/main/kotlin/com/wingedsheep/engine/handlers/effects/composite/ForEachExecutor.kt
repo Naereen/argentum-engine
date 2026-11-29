@@ -5,6 +5,7 @@ import com.wingedsheep.engine.core.EffectResult
 import com.wingedsheep.engine.core.ForEachContinuation
 import com.wingedsheep.engine.core.ForEachItem
 import com.wingedsheep.engine.state.components.battlefield.CountersComponent
+import com.wingedsheep.engine.state.components.stack.sourceChosenColors
 import com.wingedsheep.engine.core.GameEvent
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.effects.token.TokenEntryGroups
@@ -86,13 +87,8 @@ class ForEachExecutor(
             }
         }
 
-        val damage = effect.body as? com.wingedsheep.sdk.scripting.effects.DealDamageEffect
-        val simultaneousDamage = when (effect.space) {
-            IterationSpace.Targets, is IterationSpace.TargetsOf,
-            is IterationSpace.Group, is IterationSpace.Collection, is IterationSpace.Players -> true
-            else -> false
-        }
-        if (damage != null && simultaneousDamage && damageExecutor != null) {
+        val damage = simultaneousDamageOf(effect)
+        if (damage != null && damageExecutor != null) {
             // Atomic damage is one instruction across all recipients. A composite body remains
             // a per-item sequence; it can contain intervening choices or state-changing effects.
             // Preparation is already in the paused state. Replaying the damage instruction
@@ -278,6 +274,12 @@ class ForEachExecutor(
             }
         }
 
+        // The recorded choice, or — once the source has left — its last-known one (CR 113.7a).
+        is IterationSpace.ChosenColorsOf ->
+            TargetResolutionUtils.resolveEntity(space.source, context, state)
+                ?.let { sourceChosenColors(state, it, context.lastKnownSourceSnapshot) }.orEmpty()
+                .map { ForEachItem.OfColor(it) }
+
         is IterationSpace.CounterKindsAmong ->
             BattlefieldFilterUtils.resolveGroup(state, space.filter, context, predicateEvaluator)
                 .flatMap { id ->
@@ -404,4 +406,20 @@ class ForEachExecutor(
             context = context
         )
     }
+}
+
+/**
+ * The damage effect [effect] deals as one simultaneous instruction: a bare damage effect, or a
+ * loop whose body is one damage effect over a space dealt all at once ("deals 2 damage to each
+ * creature and each player" is one instruction per loop). Null for anything else.
+ */
+internal fun simultaneousDamageOf(effect: com.wingedsheep.sdk.scripting.effects.Effect): com.wingedsheep.sdk.scripting.effects.DealDamageEffect? = when (effect) {
+    is com.wingedsheep.sdk.scripting.effects.DealDamageEffect -> effect
+    is ForEachEffect -> when (effect.space) {
+        IterationSpace.Targets, is IterationSpace.TargetsOf,
+        is IterationSpace.Group, is IterationSpace.Collection, is IterationSpace.Players ->
+            effect.body as? com.wingedsheep.sdk.scripting.effects.DealDamageEffect
+        else -> null
+    }
+    else -> null
 }

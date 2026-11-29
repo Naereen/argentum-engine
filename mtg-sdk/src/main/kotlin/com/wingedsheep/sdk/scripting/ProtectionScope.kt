@@ -53,10 +53,45 @@ sealed interface ProtectionScope {
     @Serializable
     data object Monocolored : ProtectionScope
 
-    /** Protection from a card type — "from creatures". */
+    /**
+     * Protection from a card type — "from creatures". [controller] narrows the quality to objects
+     * of that type controlled by a particular player, relative to the protected object (or player):
+     * [com.wingedsheep.sdk.scripting.predicates.ControllerPredicate.ControlledByOpponent] is "from
+     * creatures your opponents control" (Crypsis), which a creature its own controller controls
+     * doesn't match. Null matches the card type whoever controls it. Only
+     * `ControlledByOpponent` is supported; the controller is read when protection is checked, so a
+     * creature that changes hands changes whether it matches.
+     *
+     * An axis here rather than a sibling scope: the quality is still a card type, only scoped by
+     * controller — the same way [Subtype] and [Supertype] narrow by card type. Granted protection
+     * only (one-shot grants, `GrantProtectionFromToGroup`, player protection); a printed
+     * [KeywordAbility.Protection] rejects it. On hexproof it is redundant (hexproof already ignores
+     * its controller's own sources, CR 702.11d) and reads as the plain card type.
+     */
     @SerialName("ProtectionScope.CardType")
     @Serializable
-    data class CardType(val cardType: String) : ProtectionScope
+    data class CardType(
+        val cardType: String,
+        val controller: com.wingedsheep.sdk.scripting.predicates.ControllerPredicate? = null
+    ) : ProtectionScope {
+        init {
+            require(controller == null ||
+                controller == com.wingedsheep.sdk.scripting.predicates.ControllerPredicate.ControlledByOpponent
+            ) { "ProtectionScope.CardType supports only ControlledByOpponent as its controller, not $controller" }
+        }
+
+        /**
+         * The projected keyword this protection is enforced through: `PROTECTION_FROM_CARDTYPE_<TYPE>`,
+         * or `PROTECTION_FROM_OPPONENTS_CARDTYPE_<TYPE>` when scoped to opponents' objects.
+         */
+        fun protectionKeyword(): String =
+            (if (controller == null) KEYWORD_PREFIX else OPPONENTS_KEYWORD_PREFIX) + cardType.uppercase()
+
+        companion object {
+            const val KEYWORD_PREFIX = "PROTECTION_FROM_CARDTYPE_"
+            const val OPPONENTS_KEYWORD_PREFIX = "PROTECTION_FROM_OPPONENTS_CARDTYPE_"
+        }
+    }
 
     /**
      * Protection from the card type the **granting permanent chose as it entered** — "As Serra's
@@ -75,6 +110,31 @@ sealed interface ProtectionScope {
     @SerialName("ProtectionScope.ChosenCardType")
     @Serializable
     data class ChosenCardType(val slot: ChoiceSlot = ChoiceSlot.CARD_TYPE) : ProtectionScope
+
+    /**
+     * Protection from the subtype the **granting permanent chose as it entered**, narrowed to
+     * [cardType] — "As Riders of Gavony enters, choose a creature type. Human creatures you control
+     * have protection from creatures of the chosen type." The subtype twin of [ChosenCardType]:
+     * late-bound, the engine reads the source's durable choice under [slot] wherever the
+     * protection is applied, so it behaves exactly like [Subtype] of that subtype and [cardType]
+     * (a Changeling creature has every creature type, so it matches), and protects from nothing
+     * until a subtype is chosen. Granted statics only — `GrantProtectionFromToGroup` and
+     * `GrantProtectionToController`; the printed keywords and one-shot grants reject it.
+     *
+     * Its own type rather than an axis on [ChosenCardType]: that one resolves to a [CardType], this
+     * to a [Subtype], and the two choices live under different slots with different vocabularies.
+     *
+     * @property slot The source's cast-choices slot holding the chosen subtype;
+     *   `EntersWithChoice(ChoiceType.CREATURE_TYPE)` writes [ChoiceSlot.CREATURE_TYPE].
+     * @property cardType The card type the matching object must also have — "creatures of the
+     *   chosen type" is `"Creature"`; null matches the subtype alone.
+     */
+    @SerialName("ProtectionScope.ChosenSubtype")
+    @Serializable
+    data class ChosenSubtype(
+        val slot: ChoiceSlot = ChoiceSlot.CREATURE_TYPE,
+        val cardType: String? = "Creature"
+    ) : ProtectionScope
 
     /**
      * Protection from the card name the **granting permanent chose as it entered** — "As Runed
@@ -100,10 +160,43 @@ sealed interface ProtectionScope {
      * are also of that card type — "from God creatures" (Sigrid, God-Favored): a God that isn't
      * currently a creature (a Theros God below its devotion) doesn't match. Null matches the
      * subtype alone.
+     *
+     * [negated] flips the subtype test to its complement on the same axis, the way [NonColor]
+     * complements [Color]: "protection from non-Human creatures" (Spare from Evil) is
+     * `Subtype("Human", "Creature", negated = true)` — every creature that lacks the Human type
+     * matches, so a Changeling creature (every creature type, Human included) doesn't. Enforced by
+     * the same projected keyword family as the plain subtype, so every protection leg (damage,
+     * enchanting/equipping, blocking, targeting) and the player-protection check honour it.
      */
     @SerialName("ProtectionScope.Subtype")
     @Serializable
-    data class Subtype(val subtype: String, val cardType: String? = null) : ProtectionScope
+    data class Subtype(
+        val subtype: String,
+        val cardType: String? = null,
+        val negated: Boolean = false
+    ) : ProtectionScope {
+        /**
+         * The projected keyword this protection is enforced through:
+         * `PROTECTION_FROM_SUBTYPE_<X>`, with `@<CARDTYPE>` appended when narrowed and a leading
+         * `!` on the subtype when [negated] — `PROTECTION_FROM_SUBTYPE_!HUMAN@CREATURE`.
+         */
+        fun protectionKeyword(): String = KEYWORD_PREFIX + quality()
+
+        /** The stored quality the keyword suffixes: `GOBLIN`, `GOD@CREATURE`, `!HUMAN@CREATURE`. */
+        fun quality(): String =
+            (if (negated) NEGATION_MARK.toString() else "") + subtype.uppercase() +
+                (cardType?.let { "$CARD_TYPE_SEPARATOR${it.uppercase()}" } ?: "")
+
+        /** The quality as rules text — "Goblins", "God creatures", "non-Human creatures". */
+        fun describe(): String =
+            (if (negated) "non-" else "") + subtype + (cardType?.let { " ${it.lowercase()}s" } ?: "s")
+
+        companion object {
+            const val KEYWORD_PREFIX = "PROTECTION_FROM_SUBTYPE_"
+            const val NEGATION_MARK = '!'
+            const val CARD_TYPE_SEPARATOR = '@'
+        }
+    }
 
     /**
      * Protection from a supertype, optionally narrowed to a [cardType] — "from legendary

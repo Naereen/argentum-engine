@@ -1,5 +1,6 @@
 package com.wingedsheep.ai.engine
 
+import com.wingedsheep.ai.audit.AiReadingAudit
 import com.wingedsheep.ai.engine.knowledge.CardIntentAnalyzer
 import com.wingedsheep.ai.engine.knowledge.IntentTag
 import com.wingedsheep.ai.engine.knowledge.TargetPolarity
@@ -39,6 +40,36 @@ class EnchantedPlayerCurseReadingAiTest : ScenarioTestBase() {
                 TargetPolarityAnalyzer.forSpell(card("Torment of Scarabs")) shouldBe listOf(TargetPolarity.HARMFUL)
             }
             CardIntentAnalyzer.analyze(card("Torment of Scarabs")).tags shouldContain IntentTag.DISCARD
+        }
+
+        test("a Curse that tutors more Curses onto the enchanted player is a curse") {
+            withClue("'search for a Curse card, put it onto the battlefield attached to that player' piles harm on them") {
+                TargetPolarityAnalyzer.forSpell(card("Curse of Misfortunes")) shouldBe listOf(TargetPolarity.HARMFUL)
+            }
+        }
+
+        test("a Curse that lets every other player copy the enchanted player's spells is a curse") {
+            withClue("Curse of Echoes hands each other player a copy of the enchanted player's instants and sorceries") {
+                TargetPolarityAnalyzer.forSpell(card("Curse of Echoes")) shouldBe listOf(TargetPolarity.HARMFUL)
+            }
+            AiReadingAudit.read(card("Curse of Echoes")).readFully shouldBe true
+        }
+
+        test("Curses that shrink, force attacks, mill, exile the graveyard of or reward hits on the enchanted player are curses") {
+            listOf(
+                "Curse of Death's Hold", // creatures enchanted player controls get -1/-1
+                "Curse of the Nightly Hunt", // creatures enchanted player controls attack each combat if able
+                "Curse of the Bloody Tome", // enchanted player mills two each upkeep
+                "Curse of Oblivion", // enchanted player exiles two cards from their graveyard each upkeep
+                "Curse of Stalked Prey", // creatures that hit enchanted player get a +1/+1 counter
+            ).forEach { name ->
+                withClue(name) {
+                    TargetPolarityAnalyzer.forSpell(card(name)) shouldBe listOf(TargetPolarity.HARMFUL)
+                    AiReadingAudit.read(card(name)).readFully shouldBe true
+                }
+            }
+            CardIntentAnalyzer.analyze(card("Curse of the Bloody Tome")).tags shouldContain IntentTag.MILL
+            CardIntentAnalyzer.analyze(card("Curse of the Nightly Hunt")).tags shouldContain IntentTag.FORCED_ATTACK
         }
 
         test("a gift to the enchanted player is not read as aiming the Aura at our own side") {

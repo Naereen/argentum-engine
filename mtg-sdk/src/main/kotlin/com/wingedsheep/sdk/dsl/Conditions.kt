@@ -1108,6 +1108,13 @@ object Conditions {
         WasCastFromZoneCondition(Zone.GRAVEYARD)
 
     /**
+     * "If tribute wasn't paid" (CR 702.104b) — the intervening-if of a Tribute creature's enters
+     * trigger. See [tribute] (`dsl/mechanics/TributeDsl.kt`).
+     */
+    val TributeNotPaid: ConditionInterface =
+        TributeNotPaidCondition
+
+    /**
      * If this spell was kicked.
      * Used for kicker spells like Shivan Fire.
      */
@@ -2630,6 +2637,13 @@ object Conditions {
      */
     val IsFirstUpkeepStepOfTurn: ConditionInterface =
         com.wingedsheep.sdk.scripting.conditions.IsFirstUpkeepStepOfTurn
+
+    /**
+     * If this turn is an extra turn (CR 500.7) — "during extra turns". Gate a `CantAttack` on it
+     * for "can't attack during extra turns" (Medomai the Ageless).
+     */
+    val IsExtraTurn: ConditionInterface =
+        com.wingedsheep.sdk.scripting.conditions.IsExtraTurn
 
     /**
      * If it's the first combat phase of the turn (not an extra combat phase inserted by

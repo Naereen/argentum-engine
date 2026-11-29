@@ -254,8 +254,10 @@ sealed interface CardSource {
      * equipment here, then a [SelectionMode.ChooseUpTo]`(1)` select + a destroying move pick
      * and destroy at most one. The host typically comes from a spell's own target
      * ([EffectTarget.ContextTarget]); any [EffectTarget] that resolves to a permanent works
-     * (Self, TriggeringEntity, …). Yields nothing when the host has left play or has no
-     * matching attachments.
+     * (Self, TriggeringEntity, …), and so does one that resolves to a **player** — the Auras
+     * enchanting them: "destroy all Curses attached to you" (Witchbane Orb) is
+     * `AttachedTo(EffectTarget.Controller, Enchantment.withSubtype(CURSE))`. Yields nothing when
+     * the host has left play or has no matching attachments.
      *
      * [zone] names where the gathered objects are *now*. The default, [Zone.BATTLEFIELD], is the
      * attached permanents above. Any other zone reads the last-known attachments of a host that
@@ -312,7 +314,7 @@ sealed interface CardSource {
     }
 
     /**
-     * The cards sacrificed "this way" that are still in their owner's graveyard — read from the
+     * The cards the permanents sacrificed "this way" became, in whatever public zone each went to — read from the
      * same `EffectContext.sacrificedPermanents` snapshots that
      * [com.wingedsheep.sdk.scripting.values.DynamicAmount.TotalPowerSacrificedThisWay] sums, so it
      * covers both a sacrifice *cost* (recorded at activation, CR 602.2b) and a sacrifice effect
@@ -323,9 +325,11 @@ sealed interface CardSource {
      * creatures you control: … then exile this artifact and those creature cards." The sacrifice
      * counterpart of [ExiledAsCost] and [TappedAsCost].
      *
-     * A card qualifies only while it is still the object the sacrifice put into the graveyard: a
-     * token has ceased to exist (CR 704.5d), and a card that has since left the graveyard is a new
-     * object (CR 400.7), so neither is gathered.
+     * A card qualifies only while it is still the very object the sacrifice made, in the zone it
+     * went to — its owner's graveyard, or exile when a replacement sent it there instead (Rescue
+     * from the Underworld: "the sacrificed card" returns from the zone it went to).
+     * A token has ceased to exist (CR 704.5d), a card that has since moved on again is a new object
+     * (CR 400.7), and a card put into a hidden zone can't be followed, so none of those is gathered.
      */
     @SerialName("SacrificedThisWay")
     @Serializable
@@ -424,6 +428,13 @@ sealed interface CardSource {
      * dies trigger (Abu Ja'far): by resolution the engine has already torn the combat
      * cross-references down, so the pairing must come from the last-known snapshot carried on
      * the leaves-battlefield event rather than from live combat components.
+     *
+     * Outside a trigger the same read serves an activated ability (CR 608.2h): while the source
+     * is still on the battlefield the pairing is read live, and once it has left — before or
+     * during resolution — from the last-known snapshot the source carries in its new zone. Gather
+     * this *before* moving the source itself: "Put this creature and each creature blocking or
+     * blocked by it on top of their owners' libraries" (Vortex Elemental, whose ruling keeps the
+     * pairing even if the Elemental left before the ability resolved).
      */
     @SerialName("LastKnownCombatPairedWithSource")
     @Serializable
@@ -1231,7 +1242,7 @@ data class GatherUntilMatchEffect(
 
 /**
  * Emit a [com.wingedsheep.engine.core.CardsRevealedEvent] for all cards in the
- * named stored collection. Does not move or change any cards.
+ * named stored collection. Does not move any cards, and changes none unless [turnFaceUp].
  *
  * @property from Name of the stored collection to reveal
  * @property revealToSelf When false, the revealing player does not see the reveal
@@ -1245,6 +1256,11 @@ data class GatherUntilMatchEffect(
  *   Without this, public-info cards would be hidden from the overlay and shown only
  *   as a behold-pulse on the permanent.
  * @property toZone Optional destination zone for the reveal context. See [fromZone].
+ * @property turnFaceUp "Turn face up all cards exiled with …" (Pyxis of Pandemonium, Grimoire
+ *   Thief): every card of the collection that sits face down in exile is turned face up *where it
+ *   is* and stays face up — the same object, no zone change, so it is still "exiled with" its
+ *   source and later steps (a type filter, a move) read its real characteristics. Cards that are
+ *   already face up, or not in exile, are only revealed. The only step that changes cards.
  */
 @SerialName("RevealCollection")
 @Serializable
@@ -1252,9 +1268,11 @@ data class RevealCollectionEffect(
     val from: String,
     val revealToSelf: Boolean = true,
     val fromZone: com.wingedsheep.sdk.core.Zone? = null,
-    val toZone: com.wingedsheep.sdk.core.Zone? = null
+    val toZone: com.wingedsheep.sdk.core.Zone? = null,
+    val turnFaceUp: Boolean = false
 ) : Effect {
-    override val description: String = "Reveal those cards"
+    override val description: String =
+        if (turnFaceUp) "Turn those cards face up" else "Reveal those cards"
 }
 
 /**
@@ -1374,14 +1392,27 @@ data class SelectFromCollectionEffect(
  * Empty piles are legal — the chooser still gets to assign the empty pile to
  * either side.
  *
+ * **More than two piles.** [additionalPiles] (labelled by [additionalPileLabels]) extends the
+ * choice past two — "separates all permanents they control into three piles" (Whims of the
+ * Fates) is `pileA`, `pileB` plus one additional pile. The chosen pile goes to [storeChosenAs];
+ * every other pile, merged, goes to [storeOtherAs].
+ *
+ * **At random.** [atRandom] is "chooses one of their piles at random": the engine, not a player,
+ * draws one pile uniformly with the game's seeded RNG (each pile, empty or not, has an equal
+ * chance — Whims of the Fates' ruling), presents no decision and announces nothing; the pick is
+ * revealed by whatever the pipeline then does with it. [chooser] is ignored.
+ *
  * @property pileA Name of the first pre-existing collection (e.g. "pileA")
  * @property pileB Name of the second pre-existing collection (e.g. "pileB")
  * @property pileALabel Display label for pile A (defaults to "Pile 1")
  * @property pileBLabel Display label for pile B (defaults to "Pile 2")
  * @property chooser Who picks (defaults to the controller of the source spell/ability)
  * @property storeChosenAs Collection name to store the picked pile under
- * @property storeOtherAs Collection name to store the non-picked pile under
+ * @property storeOtherAs Collection name to store the non-picked pile(s) under
  * @property prompt Custom prompt for the decision; defaults to a generic one
+ * @property additionalPiles Names of further piles after [pileA] and [pileB], in display order
+ * @property additionalPileLabels Display labels for [additionalPiles] (defaults to "Pile 3", …)
+ * @property atRandom The engine picks a pile uniformly at random instead of a player choosing
  */
 @SerialName("ChoosePile")
 @Serializable
@@ -1393,10 +1424,26 @@ data class ChoosePileEffect(
     val chooser: Chooser = Chooser.Controller,
     val storeChosenAs: String,
     val storeOtherAs: String,
-    val prompt: String? = null
+    val prompt: String? = null,
+    val additionalPiles: List<String> = emptyList(),
+    val additionalPileLabels: List<String> = additionalPiles.indices.map { "Pile ${it + 3}" },
+    val atRandom: Boolean = false
 ) : Effect {
+    init {
+        require(additionalPileLabels.size == additionalPiles.size) {
+            "ChoosePile: one label per additional pile (${additionalPiles.size} piles, ${additionalPileLabels.size} labels)"
+        }
+    }
+
+    /** Every pile in display order: [pileA], [pileB], then [additionalPiles]. */
+    val piles: List<String> get() = listOf(pileA, pileB) + additionalPiles
+
+    /** The display label of each of [piles], in the same order. */
+    val pileLabels: List<String> get() = listOf(pileALabel, pileBLabel) + additionalPileLabels
+
     override val description: String =
-        "Choose one pile: $pileALabel or $pileBLabel"
+        if (atRandom) "Choose one of ${piles.size} piles at random"
+        else "Choose one pile: ${pileLabels.joinToString(" or ")}"
 }
 
 /**
@@ -1554,6 +1601,8 @@ data class MoveCollectionEffect(
         // `from` is an internal pipeline-collection key — never surface it to players.
         append(if ((destination as? CardDestination.ToZone)?.zone == Zone.BATTLEFIELD) "onto " else "into ")
         append(destination.description)
+        // Manifest / cloak: the card arrives as a face-down 2/2, which is the whole point of the move.
+        if (faceDown != null) append(" face down")
         // "under its owner's control" is a printed clause on every card that sets this flag
         // (Safe Haven, Oblivion Ring's cousins). Dropping it from the generated text loses the
         // one detail that distinguishes it from a plain return to the battlefield.
@@ -2430,7 +2479,17 @@ data class FilterCollectionEffect(
  * [CategoryPickPurpose.SACRIFICE] and feeds the picks themselves to the move step, so every pick is
  * sacrificed at once rather than one edict after another. Give a SACRIFICE step **disjoint**
  * categories: the picks are deduplicated (so a keep can spare one permanent as several types), so
- * overlapping categories would let a single permanent answer two of them.
+ * overlapping categories would let a single permanent answer two of them — unless [distinctPicks]
+ * is set.
+ *
+ * [distinctPicks] is the overlapping-category edict: "each player sacrifices an artifact, a creature,
+ * an enchantment, a land, and a planeswalker of their choice" (Release). There one permanent answers
+ * **one** category only (an artifact creature is the artifact *or* the creature), and the chooser must
+ * end up with as many picks as their board allows (Release's ruling: with an artifact creature and a
+ * nonartifact creature, the artifact creature must be the artifact). The executor enforces both: a
+ * permanent already picked is no longer a candidate, and each prompt offers only the candidates that
+ * still leave a maximum set of distinct picks reachable for the remaining categories (a bipartite
+ * matching over the chooser's own permanents), so no sequence of choices strands a category.
  *
  * @property from Collection to choose from — every candidate, across all affected players.
  * @property categories One filter per choice each controller makes, in the order they are offered.
@@ -2438,6 +2497,8 @@ data class FilterCollectionEffect(
  * @property purpose What the picks are for — what the chooser is asked ("… to keep" / "… to
  *   sacrifice"), and so which end of their board an AI chooser reaches for. The step itself still
  *   moves nothing.
+ * @property distinctPicks Each permanent may answer only one category, and the chooser must pick as
+ *   many distinct permanents as possible (Release). Default false: one permanent may cover several.
  */
 @SerialName("ChooseOnePerCategory")
 @Serializable
@@ -2445,7 +2506,8 @@ data class ChooseOnePerCategoryEffect(
     val from: String,
     val categories: List<GameObjectFilter>,
     val storeAs: String,
-    val purpose: CategoryPickPurpose = CategoryPickPurpose.KEEP
+    val purpose: CategoryPickPurpose = CategoryPickPurpose.KEEP,
+    val distinctPicks: Boolean = false
 ) : Effect {
     init {
         require(categories.isNotEmpty()) {
@@ -2574,6 +2636,33 @@ data class StoreCardNameEffect(
     val storeAs: String = "chosenCardName"
 ) : Effect {
     override val description: String = "Note the name of that card"
+}
+
+/**
+ * "Exile it and the top card of your library **in a face-down pile, shuffle that pile**, then
+ * manifest those cards" (Jeskai Infiltrator): put the cards of every collection in [from] together
+ * into one pile, in a random order, stored under [storeAs].
+ *
+ * The shuffle is what hides which card is which, so every card of the pile that is face down
+ * outside the library (CR 406.3 — a card exiled face down) is given a fresh object identity as the
+ * pile is shuffled: an opponent who watched one of them go into the pile can't follow it out. Face-up
+ * cards keep theirs, since anyone can tell them apart anyway. Duplicates across [from] count once.
+ *
+ * Closest types: [MoveCollectionEffect] with `order = CardOrder.Random` orders cards as it moves
+ * them, but reads one collection and keeps each card's identity, so a face-down pile it builds is
+ * still traceable; [FilterCollectionEffect] / `CollectionFilter.ExcludeOtherCollection` narrow or
+ * subtract collections but never join them.
+ *
+ * @property from The collections making up the pile, in any order.
+ * @property storeAs Key under which the shuffled pile is stored.
+ */
+@SerialName("ShufflePile")
+@Serializable
+data class ShufflePileEffect(
+    val from: List<String>,
+    val storeAs: String
+) : Effect {
+    override val description: String = "Shuffle those cards together into a pile"
 }
 
 /** Append the current battlefield objects in a pipeline collection to a source-local history slot. */

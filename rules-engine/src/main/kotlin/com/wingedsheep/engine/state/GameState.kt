@@ -278,8 +278,8 @@ data class GameState(
     /** Pending spell copies — copy the next instant/sorcery spell cast by a player (e.g., Howl of the Horde) */
     val pendingSpellCopies: List<PendingSpellCopy> = emptyList(),
 
-    /** Pending "next spell can't be countered" riders — stamp the next matching spell cast (e.g., Mistrise Village) */
-    val pendingUncounterableSpells: List<PendingUncounterableSpell> = emptyList(),
+    /** Pending "the next spell you cast this turn gets <rider>" grants (Mistrise Village, Savage Summoning) */
+    val pendingNextSpellRiders: List<PendingNextSpellRider> = emptyList(),
     val pendingNextSpellAffinities: List<PendingNextSpellAffinity> = emptyList(),
 
     /**
@@ -297,6 +297,13 @@ data class GameState(
      * the next matching cast, whether or not the free cast was taken.
      */
     val pendingFreeCastSpells: List<PendingFreeCastSpell> = emptyList(),
+
+    /**
+     * Pending "the next time you cast a matching spell this turn, put that card into your hand
+     * instead of into your graveyard as it resolves" riders (Soulfire Grand Master). Consumed by the
+     * next matching cast, which is stamped with an `AfterResolveDestinationComponent`.
+     */
+    val pendingNextSpellResolveDestinations: List<PendingNextSpellResolveDestination> = emptyList(),
 
     /**
      * Pending "for one spell this turn, you may spend mana as though it were mana of any type"
@@ -329,6 +336,13 @@ data class GameState(
      * Reset to false at every turn boundary.
      */
     val damageCantBePreventedThisTurn: Boolean = false,
+
+    /**
+     * Whether the current turn began as an extra turn (CR 500.7). Set by `TurnManager` as a turn
+     * that spends one of the active player's pending extra turns begins, and reset to false at
+     * every turn boundary. Read by [com.wingedsheep.sdk.scripting.conditions.IsExtraTurn].
+     */
+    val isExtraTurn: Boolean = false,
 
     /**
      * Turn numbers during which **no player** may activate a power-up ability (CR 702.193). Written
@@ -859,6 +873,17 @@ data class GameState(
 
     fun isCurrentObject(ref: ObjectRef): Boolean = objectRef(ref.entityId) == ref
 
+    /**
+     * The zone holding the object [ref]'s card became by its very next zone change, or null when
+     * that card is still [ref] itself, has ceased to exist, or has changed zones again since —
+     * each further move makes another new object (CR 400.7).
+     */
+    fun successorZone(ref: ObjectRef): ZoneKey? {
+        if (ref.entityId !in entities) return null
+        val identity = objectIdentities[ref.entityId] ?: return null
+        return identity.logicalZone.takeIf { identity.previousGeneration == ref.generation }
+    }
+
     /** Retains STACK while a popped spell resolves, and the origin during source-list removal. */
     fun logicalZone(entityId: EntityId): ZoneKey? = objectIdentities[entityId]?.logicalZone
 
@@ -880,7 +905,7 @@ data class GameState(
             )
         }
         return copy(
-            objectIdentities = objectIdentities + (entityId to ObjectIdentity(nextObjectGeneration, key)),
+            objectIdentities = objectIdentities + (entityId to ObjectIdentity(nextObjectGeneration, key, old?.generation)),
             nextObjectGeneration = nextObjectGeneration + 1
         )
     }
@@ -974,6 +999,59 @@ data class GameState(
             zones = zones + (from to getZone(from) - entityId) + (to to getZone(to) + entityId),
             objectIdentities = objectIdentities + (entityId to identity.copy(logicalZone = to)),
         )
+    }
+
+    /**
+     * Give [entityId] a freshly minted [EntityId], keeping everything else about it — its
+     * components, its place in its zone, its object identity, the exile pile it was linked into (and
+     * a source's chosen card from that pile) and any "you may play it" grant over it. Used when a face-down pile is shuffled
+     * ([com.wingedsheep.sdk.scripting.effects.ShufflePileEffect]): ids are minted per card, so a
+     * card that kept its id could be followed through the shuffle by anyone who saw it go in.
+     *
+     * ([sourceObjectRecords] only ever records battlefield objects, which are never renamed.)
+     *
+     * Not a zone change and not a new object: no event is emitted, nothing triggers, and the object
+     * generation is carried over. The old id is recorded on the card
+     * ([com.wingedsheep.engine.state.components.identity.ReidentifiedFromComponent]) so the events
+     * already emitted under it are still masked for players who may not see the card. Only cards outside the battlefield and the stack may be renamed —
+     * a permanent or spell is referenced from too many places (combat, attachments, targets).
+     * Returns the id unchanged when [entityId] is missing or isn't such a card.
+     */
+    fun reidentify(entityId: EntityId): Pair<EntityId, GameState> {
+        val zone = logicalZone(entityId) ?: return entityId to this
+        if (zone.zoneType == Zone.BATTLEFIELD || zone.zoneType == Zone.STACK) return entityId to this
+        val container = entities[entityId] ?: return entityId to this
+        if (entityId !in getZone(zone)) return entityId to this
+        val (newId, minted) = newEntity()
+        fun rename(id: EntityId) = if (id == entityId) newId else id
+        val previous = container.get<com.wingedsheep.engine.state.components.identity.ReidentifiedFromComponent>()
+            ?.previousIds.orEmpty()
+        val renamed = container.with(
+            com.wingedsheep.engine.state.components.identity.ReidentifiedFromComponent(previous + entityId)
+        )
+        var result = minted.copy(
+            entities = minted.entities - entityId + (newId to renamed),
+            zones = minted.zones + (zone to minted.getZone(zone).map(::rename)),
+            objectIdentities = minted.objectIdentities - entityId + (newId to minted.objectIdentities.getValue(entityId)),
+            departedLinkedExile = minted.departedLinkedExile.mapValues { (_, ids) -> ids.map(::rename) },
+            mayPlayPermissions = minted.mayPlayPermissions.map { permission ->
+                if (entityId in permission.cardIds) permission.copy(cardIds = permission.cardIds.mapTo(LinkedHashSet(), ::rename))
+                else permission
+            },
+        )
+        for ((sourceId, source) in minted.entities) {
+            val linked = source.get<LinkedExileComponent>()
+            if (linked != null && entityId in linked.exiledIds) {
+                result = result.updateEntity(sourceId) { it.with(LinkedExileComponent(linked.exiledIds.map(::rename))) }
+            }
+            val chosen = source.get<com.wingedsheep.engine.state.components.battlefield.ChosenLinkedExileComponent>()
+            if (chosen?.chosenId == entityId) {
+                result = result.updateEntity(sourceId) {
+                    it.with(com.wingedsheep.engine.state.components.battlefield.ChosenLinkedExileComponent(newId))
+                }
+            }
+        }
+        return newId to result
     }
 
     /**
@@ -1585,6 +1663,13 @@ data class GameState(
     /** The ability [ref] named while it was on the stack, as it last existed there once countered. */
     fun departedAbility(ref: ObjectRef): ComponentContainer? =
         departedAbilities[ref.entityId]?.takeIf { it.objectRef == ref }?.ability
+
+    /**
+     * The spells (never abilities) on the stack that [playerId] controls, top first — the pool of an
+     * "exile a spell you control" cost (`CostAtom.ExileFrom(Zone.STACK)`, Nivmagus Elemental).
+     */
+    fun spellsControlledBy(playerId: EntityId): List<EntityId> =
+        stack.asReversed().filter { getEntity(it)?.get<SpellOnStackComponent>()?.casterId == playerId }
 
     /**
      * Take an object off the stack without it resolving — countered, bounced, exiled, or moved by

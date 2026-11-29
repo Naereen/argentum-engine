@@ -217,6 +217,7 @@ class DynamicAmountEvaluator(
         is DynamicAmount.CommanderColorIdentityCount,
         is DynamicAmount.DevotionTo,
         is DynamicAmount.DistinctCardTypesInCollections,
+        is DynamicAmount.DistinctNamesInCollections,
         is DynamicAmount.DistinctColorsManaSpent,
         is DynamicAmount.DistinctEntitiesInCollections,
         is DynamicAmount.Fixed,
@@ -248,6 +249,7 @@ class DynamicAmountEvaluator(
         is DynamicAmount.StoredCardManaValue,
         is DynamicAmount.SubtypeEnteredUnderControlThisTurn,
         is DynamicAmount.CardTypeEnteredUnderControlThisTurn,
+        is DynamicAmount.CardTypeEnteredUnderControlLastTurn,
         is DynamicAmount.CreaturesWithSubtypeDiedThisTurn,
         DynamicAmount.TotalManaSpent,
         DynamicAmount.TotalPowerSacrificedThisWay,
@@ -326,12 +328,20 @@ class DynamicAmountEvaluator(
                     ?: 0
             }
 
-            // A number frozen as the source spell was cast (CR 601.2i), read off the spell on the
-            // stack — the spell entity keeps its id across the hand→stack boundary, so the
-            // resolving effect's sourceId locates it.
-            is DynamicAmount.CapturedAtCast ->
-                context.sourceId?.let { state.getEntity(it) }
-                    ?.get<SpellOnStackComponent>()?.castTimeValues?.get(amount.captureName) ?: 0
+            // A number frozen as the source spell was cast (CR 601.2i). The entity keeps its id
+            // across hand→stack→battlefield, so the sourceId locates it: the permanent a permanent
+            // spell became reads it off its durable cast-choices bag (its enters trigger or
+            // enters-with replacement), the spell still on the stack off SpellOnStackComponent.
+            // The source's own enters trigger reads the snapshot frozen when it triggered first, so
+            // the source leaving in response doesn't lose it.
+            is DynamicAmount.CapturedAtCast -> {
+                val source = context.sourceId?.let { state.getEntity(it) }
+                context.triggerContext?.takeIf { it.triggeringEntityId == context.sourceId }
+                    ?.selfCastTimeValues?.get(amount.captureName)
+                    ?: source?.get<CastChoicesComponent>()?.castTimeValues?.get(amount.captureName)
+                    ?: source?.get<SpellOnStackComponent>()?.castTimeValues?.get(amount.captureName)
+                    ?: 0
+            }
 
             // A numeric value locked in for a ChoiceSlot, read off the durable cast-choices bag on
             // the source, falling back to the resolution context so an instant/sorcery that never
@@ -355,6 +365,11 @@ class DynamicAmountEvaluator(
                     com.wingedsheep.sdk.scripting.ChoiceSlot.CONVOKED_CREATURES ->
                         source?.entitiesChoice(amount.slot)?.entityIds?.size
                             ?: source?.get<SpellOnStackComponent>()?.convokedCreatures?.size
+                            ?: 0
+                    // "The number of cards exiled with its delve ability" (CR 702.66a).
+                    com.wingedsheep.sdk.scripting.ChoiceSlot.DELVED_CARDS ->
+                        source?.entitiesChoice(amount.slot)?.entityIds?.size
+                            ?: source?.get<SpellOnStackComponent>()?.delvedCards?.size
                             ?: 0
                     // Any other numeric slot (e.g. CHOSEN_NUMBER for Shapeshifter) is read
                     // generically off the durable cast-choices bag as a NumberChoice — or, once an
@@ -540,6 +555,19 @@ class DynamicAmountEvaluator(
                     }
                 }
                 cardTypes.size
+            }
+
+            is DynamicAmount.DistinctNamesInCollections -> {
+                // Same reading as DistinctCardTypesInCollections, keyed by card name instead.
+                val names = mutableSetOf<String>()
+                for (collectionName in amount.collections) {
+                    for (cardId in context.pipeline.storedCollections[collectionName].orEmpty()) {
+                        if (cardId in context.pipeline.storedCollections[com.wingedsheep.engine.handlers.effects.EffectDiscardDestinations.UNDEFINED + ":" + collectionName].orEmpty()) continue
+                        val card = state.getEntity(cardId)?.get<CardComponent>() ?: continue
+                        names.add(card.name)
+                    }
+                }
+                names.size
             }
 
             is DynamicAmount.ManaValueSumOfCollection -> {
@@ -1235,6 +1263,24 @@ class DynamicAmountEvaluator(
                         ?.countOfType(amount.cardType) ?: 0
                 }
 
+            is DynamicAmount.CardTypeEnteredUnderControlLastTurn -> {
+                val sourceId = if (amount.excludeSource) context.sourceId else null
+                val sourceTimestamp = sourceId?.let {
+                    state.getEntity(it)?.get<BattlefieldEntryTimestampComponent>()?.timestamp
+                }
+                resolveUnifiedPlayerIds(state, amount.player, context, projectedState).sumOf { playerId ->
+                    val record = state.getEntity(playerId)
+                        ?.get<com.wingedsheep.engine.state.components.player.PermanentsEnteredUnderControlLastTurnComponent>()
+                        ?.takeIf { it.turnNumber == state.turnNumber - 1 }
+                    record?.entries.orEmpty().count { rec ->
+                        amount.cardType in rec.cardTypes && !(
+                            rec.entityId == sourceId &&
+                                (sourceTimestamp == null || rec.entryTimestamp == null || rec.entryTimestamp == sourceTimestamp)
+                            )
+                    }
+                }
+            }
+
             is DynamicAmount.SubtypeEnteredUnderControlThisTurn -> {
                 val playerIds = resolveUnifiedPlayerIds(state, amount.player, context, projectedState)
                 val wanted = amount.subtypes.map { it.value }
@@ -1363,6 +1409,8 @@ class DynamicAmountEvaluator(
         ContextPropertyKey.PREVENTED_DAMAGE_AMOUNT,
         ContextPropertyKey.TRIGGER_LIFE_GAINED,
         ContextPropertyKey.TRIGGER_LIFE_LOST -> context.triggerContext?.damageAmount ?: 0
+        ContextPropertyKey.WOULD_BE_DAMAGE_AMOUNT ->
+            context.triggerContext?.let { it.wouldBeDamageAmount ?: it.damageAmount } ?: 0
 
         ContextPropertyKey.LAST_KNOWN_PLUS_ONE_COUNTER_COUNT,
         ContextPropertyKey.TRIGGER_COUNTERS_PLACED_AMOUNT -> context.triggerContext?.counterCount ?: 0
@@ -1370,6 +1418,10 @@ class DynamicAmountEvaluator(
         ContextPropertyKey.LAST_KNOWN_TOTAL_COUNTER_COUNT -> context.triggerContext?.totalCounterCount ?: 0
 
         ContextPropertyKey.ADDITIONAL_COST_EXILED_COUNT -> context.exiledCardCount
+
+        // Every permanent tapped to pay the cost, recorded at payment (CR 601.2h): untapping or
+        // leaving the battlefield since doesn't undo that it was tapped this way.
+        ContextPropertyKey.TAPPED_AS_COST_COUNT -> context.tappedPermanents.size
 
         // Every card discarded to pay the cost, in whatever zone it is now: the discard is a fact
         // of the cast, not a reference to an object that must still be in the graveyard (Nahiri's

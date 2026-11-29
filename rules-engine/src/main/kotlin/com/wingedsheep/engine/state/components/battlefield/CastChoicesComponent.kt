@@ -22,6 +22,17 @@ sealed interface ChoiceValue {
     @Serializable
     data class ColorChoice(val color: Color) : ChoiceValue
 
+    /**
+     * Several distinct chosen colors, in WUBRG order — "choose two colors" (Tablet of the Guilds,
+     * `EntersWithChoice(COLOR, colorCount = 2)`). Never a single color: one is a [ColorChoice], so
+     * the "the chosen color" readers keep their one-color meaning. Read through [chosenColors].
+     */
+    @SerialName("ChoiceValue.Colors")
+    @Serializable
+    data class ColorsChoice(val colors: List<Color>) : ChoiceValue {
+        init { require(colors.size > 1) { "ColorsChoice holds two or more colors; one is a ColorChoice" } }
+    }
+
     /** A chosen string — creature type, basic land type, or named mode id. */
     @SerialName("ChoiceValue.Text")
     @Serializable
@@ -95,7 +106,15 @@ data class CastChoicesComponent(
     /** The value chosen for `{X}` as this object was cast. Only present for spells cast with `{X}`. */
     val x: Int? = null,
     /** The per-[ChoiceSlot] values locked in for this object. */
-    val chosen: Map<ChoiceSlot, ChoiceValue> = emptyMap()
+    val chosen: Map<ChoiceSlot, ChoiceValue> = emptyMap(),
+    /**
+     * The spell's "as you cast this spell" captures (CR 601.2i), by name, carried over from
+     * `SpellOnStackComponent.castTimeValues` as the spell resolved into this permanent, so its
+     * enters trigger or enters-with replacement can read "if you controlled a Dragon as you cast
+     * this spell" (Orator of Ojutai, Scaleguard Sentinels) via
+     * [com.wingedsheep.sdk.scripting.values.DynamicAmount.CapturedAtCast].
+     */
+    val castTimeValues: Map<String, Int> = emptyMap()
 ) : Component {
     /** Return a copy with [slot] set to [value], replacing any prior value for that slot. */
     fun withChoice(slot: ChoiceSlot, value: ChoiceValue): CastChoicesComponent =
@@ -110,6 +129,25 @@ data class CastChoicesComponent(
 /** The color chosen as this object entered, or null. */
 fun ComponentContainer.chosenColor(): Color? =
     (get<CastChoicesComponent>()?.chosen?.get(ChoiceSlot.COLOR) as? ChoiceValue.ColorChoice)?.color
+
+/**
+ * Every color chosen as this object entered, in WUBRG order — one for a "choose a color" choice,
+ * several for "choose two colors" — or empty when none was recorded.
+ */
+fun ComponentContainer.chosenColors(): List<Color> =
+    when (val v = get<CastChoicesComponent>()?.chosen?.get(ChoiceSlot.COLOR)) {
+        is ChoiceValue.ColorChoice -> listOf(v.color)
+        is ChoiceValue.ColorsChoice -> v.colors
+        else -> emptyList()
+    }
+
+/**
+ * The [ChoiceValue] a color answer records: a single [ChoiceValue.ColorChoice], or a
+ * [ChoiceValue.ColorsChoice] (WUBRG order) when the answer named several colors.
+ */
+fun colorChoiceValue(color: Color, colors: List<Color>): ChoiceValue =
+    if (colors.size > 1) ChoiceValue.ColorsChoice(Color.entries.filter { it in colors })
+    else ChoiceValue.ColorChoice(color)
 
 /** The creature type chosen as this object entered, or null. */
 fun ComponentContainer.chosenCreatureType(): String? =

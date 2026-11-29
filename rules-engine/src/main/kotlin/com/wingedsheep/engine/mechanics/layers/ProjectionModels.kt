@@ -7,6 +7,7 @@ import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.KeywordCardPool
 import com.wingedsheep.sdk.scripting.KeywordFamily
+import com.wingedsheep.sdk.scripting.ProtectionSpares
 import com.wingedsheep.sdk.scripting.conditions.ComparisonOperator
 import com.wingedsheep.sdk.scripting.conditions.Condition
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
@@ -586,8 +587,13 @@ sealed interface Modification {
     ) : Modification {
         override val layer get() = Layer.ABILITY
     }
+    /**
+     * [prohibitsGain] is "can't have or gain [keyword]": besides removing the keyword where it
+     * applies, it records the keyword in [MutableProjectedValues.prohibitedKeywords], so no grant
+     * applied after it in Layer 6 — whatever its timestamp — nor a keyword counter gives it back.
+     */
     @Serializable
-    data class RemoveKeyword(val keyword: String) : Modification {
+    data class RemoveKeyword(val keyword: String, val prohibitsGain: Boolean = false) : Modification {
         override val layer get() = Layer.ABILITY
     }
 
@@ -617,8 +623,12 @@ sealed interface Modification {
         override val layer get() = Layer.ABILITY
     }
 
+    /** [spares]: which attachments this protection doesn't remove — see [ProjectedState.protectionRemovesAttachment]. */
     @Serializable
-    data class GrantProtectionFromColor(val color: String) : Modification {
+    data class GrantProtectionFromColor(
+        val color: String,
+        val spares: ProtectionSpares = ProtectionSpares.NONE
+    ) : Modification {
         override val layer get() = Layer.ABILITY
     }
 
@@ -634,9 +644,10 @@ sealed interface Modification {
     /**
      * Grants protection from the chosen color (resolved dynamically from source's CastChoicesComponent).
      * Used for Ward Sliver: "All Slivers have protection from the chosen color."
+     * [spares]: which attachments this protection doesn't remove (Flickering Ward).
      */
     @Serializable
-    data object GrantProtectionFromChosenColor : Modification {
+    data class GrantProtectionFromChosenColor(val spares: ProtectionSpares = ProtectionSpares.NONE) : Modification {
         override val layer get() = Layer.ABILITY
     }
 
@@ -686,15 +697,16 @@ sealed interface Modification {
     }
 
     /**
-     * Grants protection from the card type the source chose as it entered, read at apply-time
-     * from the source's `CastChoicesComponent` under [slot] and realized as the same
-     * `PROTECTION_FROM_CARDTYPE_<TYPE>` keyword a fixed card-type protection projects. Nothing is
-     * granted before a type is chosen. Serra's Emissary
-     * (`GrantProtectionFromToGroup(ProtectionScope.ChosenCardType(...))`).
+     * Grants protection from a source-bound [scope] — the card type or subtype the source chose as
+     * it entered — read at apply-time from the source's `CastChoicesComponent` and realized as the
+     * same keyword the fixed scope it resolves to projects (`PROTECTION_FROM_CARDTYPE_<TYPE>`,
+     * `PROTECTION_FROM_SUBTYPE_<X>@<CARDTYPE>`). Nothing is granted before a choice is made.
+     * Serra's Emissary (`ProtectionScope.ChosenCardType`), Riders of Gavony
+     * (`ProtectionScope.ChosenSubtype`).
      */
     @Serializable
-    data class GrantProtectionFromChosenCardType(
-        val slot: com.wingedsheep.sdk.scripting.ChoiceSlot
+    data class GrantProtectionFromChosen(
+        val scope: com.wingedsheep.sdk.scripting.ProtectionScope
     ) : Modification {
         override val layer get() = Layer.ABILITY
     }
@@ -705,9 +717,10 @@ sealed interface Modification {
      * battlefield permanent controlled by the source's (projected) controller, then adds
      * `PROTECTION_FROM_<COLOR>` for each. Applied in Layer 6 (ABILITY) after Layer 5 colors
      * are final, so it tracks the controller's board in real time. Used for Pledge of Loyalty.
+     * [spares]: which attachments this protection doesn't remove.
      */
     @Serializable
-    data object GrantProtectionFromControlledColors : Modification {
+    data class GrantProtectionFromControlledColors(val spares: ProtectionSpares = ProtectionSpares.NONE) : Modification {
         override val layer get() = Layer.ABILITY
     }
 
@@ -951,6 +964,10 @@ internal data class MutableProjectedValues(
     /** Parallel to [staticAbilities]: the source of the effect that gave each entry. */
     val staticAbilitySourceIds: MutableList<EntityId> = mutableListOf(),
     val enchantmentRestrictions: MutableList<ActiveEnchantmentRestriction> = mutableListOf(),
+    /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.protectionSpares]. */
+    val protectionSpares: MutableMap<String, MutableList<ProtectionSparing>> = mutableMapOf(),
+    /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.prohibitedKeywords]. */
+    val prohibitedKeywords: MutableSet<String> = mutableSetOf(),
     val colors: MutableSet<String> = mutableSetOf(),
     val types: MutableSet<String> = mutableSetOf(),
     val subtypes: MutableSet<String> = mutableSetOf(),
@@ -986,3 +1003,6 @@ internal data class MutableProjectedValues(
      */
     val removedCardTypes: MutableSet<String> = mutableSetOf()
 )
+
+/** Whether this is a "can't have or gain [keyword]" prohibition ([Modification.RemoveKeyword.prohibitsGain]). */
+internal fun Modification.isKeywordProhibition(): Boolean = this is Modification.RemoveKeyword && prohibitsGain

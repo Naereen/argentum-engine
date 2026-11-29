@@ -225,6 +225,14 @@ data class DamageDealtEvent(
      * reads a source gone from the battlefield (a token that traded in combat) from it.
      */
     val sourceLastKnown: com.wingedsheep.engine.state.components.stack.EntitySnapshot? = null,
+    /**
+     * True when this event belongs to the same damage *instruction* as the [DamageDealtEvent]
+     * before it in the event stream — another recipient of one simultaneous damage effect, or the
+     * "and N damage to …" half of one sentence authored as adjacent damage effects. False opens a
+     * new instruction. Read by per-instruction damage triggers
+     * (`DealsDamageEvent(perInstruction = true)`, Blaze Commando); everything else ignores it.
+     */
+    val continuesInstruction: Boolean = false,
 ) : GameEvent
 
 /**
@@ -741,6 +749,29 @@ data class PermanentConnivedEvent(
     val controllerId: EntityId,
     val sourceName: String? = null,
     val lastKnown: com.wingedsheep.engine.state.components.stack.EntitySnapshot? = null
+) : GameEvent
+
+/**
+ * A creature just fought (CR 701.14). Emitted by the fight executor once per creature that fights —
+ * twice per fight, or once when a creature fights itself (CR 701.14c) — and only when the fight
+ * actually happens (CR 701.14b: no event when a fighter is gone, no longer a creature, or an illegal
+ * target). Damage dealt is irrelevant: a 0-power or fully prevented fight still fought. Drives
+ * [com.wingedsheep.sdk.scripting.EventPattern.FoughtEvent] triggers ("whenever a creature you
+ * control fights").
+ *
+ * Internal-only: dropped from the client log (`ClientEventTransformer`) — the fight's damage is
+ * surfaced by its own [DamageDealtEvent]s.
+ *
+ * @property creatureId The creature that fought (the trigger's subject and triggering entity).
+ * @property opponentId The creature it fought (itself when it fought itself).
+ * @property controllerId The fighter's controller as it fought.
+ */
+@Serializable
+@SerialName("CreatureFoughtEvent")
+data class CreatureFoughtEvent(
+    val creatureId: EntityId,
+    val opponentId: EntityId,
+    val controllerId: EntityId
 ) : GameEvent
 
 /**
@@ -1679,7 +1710,12 @@ data class BecameMonstrousEvent(
     val entityId: EntityId,
     val entityName: String,
     /** The monstrous permanent's controller as the ability resolved, for "you control" filters. */
-    val controllerId: EntityId
+    val controllerId: EntityId,
+    /**
+     * The X of the "monstrosity X" ability that made it monstrous (CR 701.37c), read by its
+     * becomes-monstrous triggers as their own X. Null for a fixed "monstrosity N".
+     */
+    val xValue: Int? = null
 ) : GameEvent
 
 /**

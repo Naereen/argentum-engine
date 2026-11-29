@@ -13,19 +13,48 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
+ * Which attachments a granted protection *doesn't remove* — the "This effect doesn't remove …"
+ * clause some protection-granting Auras print. CR 702.16c/d make a permanent with protection from
+ * a quality unable to be enchanted or equipped by attachments with that quality, so the
+ * unattached-Aura state-based action (CR 704.5m/n) would knock them off; a sparing grant opts its
+ * own protection out of that leg, and only that leg — targeting, blocking and damage are still
+ * prevented, and an Aura can't newly become attached to the protected permanent.
+ *
+ * The sparing is per effect, not per quality: if the host also has the same protection from a
+ * source that doesn't spare an attachment (printed, or another grant), that attachment still falls
+ * off ("if the enchanted creature gains protection from white in another way, Spectra Ward will be
+ * put into its owner's graveyard").
+ */
+@Serializable
+enum class ProtectionSpares(val clause: String?) {
+    /** The ordinary protection: every attachment with the quality is removed. */
+    NONE(null),
+    /** "This effect doesn't remove this Aura" — the Ward cycle, Pledge of Loyalty. */
+    SELF("This effect doesn't remove this Aura."),
+    /** "This effect doesn't remove Auras" — Spectra Ward (one [GrantProtection] per color). */
+    AURAS("This effect doesn't remove Auras.");
+
+    /** [base] with this sparing's clause appended, for a static ability's description. */
+    fun describe(base: String): String = clause?.let { "$base. $it" } ?: base
+}
+
+/**
  * Grants protection from a color to the target creature.
  * Used for auras like Crown of Awe: "Enchanted creature has protection from black and from red."
  *
  * @property color The color to grant protection from
  * @property filter What this ability applies to (typically AttachedCreature for auras)
+ * @property spares Which attachments this protection doesn't remove (the Ward cycle's [ProtectionSpares.SELF])
  */
 @SerialName("GrantProtection")
 @Serializable
 data class GrantProtection(
     val color: Color,
-    val filter: GroupFilter = GroupFilter.attachedCreature()
+    val filter: GroupFilter = GroupFilter.attachedCreature(),
+    val spares: ProtectionSpares = ProtectionSpares.NONE
 ) : StaticAbility {
-    override val description: String = "${filter.description} have protection from ${color.displayName.lowercase()}"
+    override val description: String =
+        spares.describe("${filter.description} have protection from ${color.displayName.lowercase()}")
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         return if (newFilter !== filter) copy(filter = newFilter) else this
@@ -69,13 +98,16 @@ data class GrantProtectionFromCardType(
  * Example: Ward Sliver (all Slivers have protection from the chosen color)
  *
  * @property filter The group of creatures that gain protection
+ * @property spares Which attachments this protection doesn't remove (Flickering Ward's [ProtectionSpares.SELF])
  */
 @SerialName("GrantProtectionFromChosenColorToGroup")
 @Serializable
 data class GrantProtectionFromChosenColorToGroup(
-    val filter: GroupFilter = GroupFilter(GameObjectFilter.Companion.Creature.youControl())
+    val filter: GroupFilter = GroupFilter(GameObjectFilter.Companion.Creature.youControl()),
+    val spares: ProtectionSpares = ProtectionSpares.NONE
 ) : StaticAbility {
-    override val description: String = "Creatures of the chosen group have protection from the chosen color"
+    override val description: String =
+        spares.describe("Creatures of the chosen group have protection from the chosen color")
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         return if (newFilter !== filter) copy(filter = newFilter) else this
@@ -153,6 +185,7 @@ data class GrantHexproofFromToGroup(
             ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities,
             is ProtectionScope.ManaValueParity -> true
             is ProtectionScope.Subtype, is ProtectionScope.Supertype, is ProtectionScope.ChosenCardType,
+            is ProtectionScope.ChosenSubtype,
             is ProtectionScope.ChosenCardName, ProtectionScope.Everything, ProtectionScope.EachOpponent,
             is ProtectionScope.ManaValueOtherThan -> false
         }
@@ -201,11 +234,13 @@ data class GrantProtectionFromToGroup(
         fun isSupported(scope: ProtectionScope): Boolean = when (scope) {
             is ProtectionScope.Colors, ProtectionScope.Multicolored,
             is ProtectionScope.Subtype, is ProtectionScope.Supertype,
-            ProtectionScope.EachOpponent, is ProtectionScope.ChosenCardType,
+            ProtectionScope.EachOpponent, is ProtectionScope.ChosenCardType, is ProtectionScope.ChosenSubtype,
             ProtectionScope.Spells, ProtectionScope.PermanentsCastThisTurn, ProtectionScope.RingBearers,
             ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities,
             is ProtectionScope.ManaValueParity, is ProtectionScope.ManaValueOtherThan -> true
-            is ProtectionScope.Color, is ProtectionScope.CardType,
+            // A plain card type keeps its older spelling; one scoped to opponents has none.
+            is ProtectionScope.CardType -> scope.controller != null
+            is ProtectionScope.Color,
             is ProtectionScope.NonColor, ProtectionScope.Monocolored, ProtectionScope.Everything,
             is ProtectionScope.ChosenCardName -> false
         }
@@ -227,10 +262,12 @@ data class GrantProtectionFromToGroup(
 @SerialName("GrantProtectionFromControlledColors")
 @Serializable
 data class GrantProtectionFromControlledColors(
-    val filter: GroupFilter = GroupFilter.attachedCreature()
+    val filter: GroupFilter = GroupFilter.attachedCreature(),
+    /** Which attachments this protection doesn't remove (Pledge of Loyalty's [ProtectionSpares.SELF]). */
+    val spares: ProtectionSpares = ProtectionSpares.NONE
 ) : StaticAbility {
     override val description: String =
-        "${filter.description} have protection from the colors of permanents you control"
+        spares.describe("${filter.description} have protection from the colors of permanents you control")
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         return if (newFilter !== filter) copy(filter = newFilter) else this
@@ -503,10 +540,11 @@ data class GrantProtectionToController(
             is ProtectionScope.NonColor -> "non" + s.color.displayName.lowercase()
             ProtectionScope.Multicolored -> "multicolored"
             ProtectionScope.Monocolored -> "monocolored"
-            is ProtectionScope.CardType -> s.cardType.lowercase() + "s"
+            is ProtectionScope.CardType -> s.cardType.lowercase() + "s" + (s.controller?.let { " your opponents control" } ?: "")
             is ProtectionScope.ChosenCardType -> "the chosen card type"
+            is ProtectionScope.ChosenSubtype -> s.cardType?.let { it.lowercase() + "s of the chosen type" } ?: "the chosen type"
             is ProtectionScope.ChosenCardName -> "the chosen card name"
-            is ProtectionScope.Subtype -> s.subtype + "s"
+            is ProtectionScope.Subtype -> if (s.negated) s.describe() else s.subtype + "s"
             is ProtectionScope.Supertype -> s.supertype.lowercase() + " permanents"
             ProtectionScope.Everything -> "everything"
             ProtectionScope.EachOpponent -> "each of your opponents"
@@ -713,13 +751,22 @@ data class CantBeTargetedBy(
  * @property sourceController Whose spells and abilities can't target them, relative to the lock's
  *   controller: [Player.Each] (anyone's, the lock's own controller included) or
  *   [Player.EachOpponent] ("spells or abilities your opponents control").
+ * @property spellFilter Narrows the lock to *spells* matching it — "can't be the targets of blue or
+ *   black spells your opponents control" (Display of Dominance) — so abilities, even from sources
+ *   matching it, may still target. Null (the default): every spell and ability.
+ *
+ * A resolving spell can create this lock "this turn" by granting it to its controller
+ * ([com.wingedsheep.sdk.dsl.Effects.GrantStaticAbility] with `EffectTarget.Controller`): a rule
+ * about the game rather than an ability of the permanents, so it covers permanents that come under
+ * that player's control later in the turn and survives their losing all abilities.
  */
 @SerialName("CardsInZonesCantBeTargeted")
 @Serializable
 data class CardsInZonesCantBeTargeted(
     val zones: Set<Zone> = setOf(Zone.GRAVEYARD),
     val filter: GameObjectFilter = GameObjectFilter.Any,
-    val sourceController: Player = Player.Each
+    val sourceController: Player = Player.Each,
+    val spellFilter: GameObjectFilter? = null
 ) : StaticAbility {
     init {
         require(sourceController == Player.Each || sourceController == Player.EachOpponent) {
@@ -732,18 +779,29 @@ data class CardsInZonesCantBeTargeted(
         val offBattlefield = zones - Zone.BATTLEFIELD
         val parts = buildList {
             if (Zone.BATTLEFIELD in zones) {
-                add((if (filter == GameObjectFilter.Any) "permanents" else "${filter.description}s") + " on the battlefield")
+                val permanents = filter.pluralPermanentDescription
+                // A battlefield-only lock ("permanents you control can't be …") needs no zone phrase.
+                add(if (offBattlefield.isEmpty()) permanents else "$permanents on the battlefield")
             }
             if (offBattlefield.isNotEmpty()) add("${noun}s in ${zonePhrase(offBattlefield, "and")}")
         }
         append(parts.joinToString(" and ").replaceFirstChar { it.uppercase() })
-        append(" can't be the targets of spells or abilities")
+        append(
+            when (spellFilter) {
+                null -> " can't be the targets of spells or abilities"
+                GameObjectFilter.Any -> " can't be the targets of spells"
+                else -> " can't be the targets of ${spellFilter.description} spells"
+            }
+        )
         if (sourceController == Player.EachOpponent) append(" your opponents control")
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newSpellFilter = spellFilter?.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newSpellFilter !== spellFilter) {
+            copy(filter = newFilter, spellFilter = newSpellFilter)
+        } else this
     }
 }
 

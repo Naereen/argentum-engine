@@ -7,6 +7,7 @@ import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.CardScript
 import com.wingedsheep.sdk.scripting.KeywordAbility
 import com.wingedsheep.sdk.scripting.StaticAbility
+import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.serialization.CardSerialization
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -120,6 +121,9 @@ object CardLinter {
         checkManaAbilityClassification(card.name, fullTree, findings)
         return findings
     }
+
+    /** Serial name of the effect that turns its source permanent into an Aura (`BecomeAuraEffect`). */
+    private val BECOMES_AURA = setOf("BecomeAura")
 
     /** Serial names of the effects that put mana into a pool (CR 605.1a's "could add mana"). */
     private val MANA_ADDING_EFFECTS = setOf(
@@ -400,7 +404,8 @@ object CardLinter {
      * Attachability is judged across the whole physical card — either side of a DFC and any
      * [com.wingedsheep.sdk.model.CardFace] counts — so a creature that transforms into an Aura is
      * not flagged for the attach-scope abilities on its other face. Bestow also permits attachment
-     * despite the printed creature type: its alternative cast makes the card an Aura.
+     * despite the printed creature type: its alternative cast makes the card an Aura — and so does
+     * an ability of the card's own that makes it one (`BecomeAuraEffect`, the Fate Reforged Forms).
      */
     private fun checkAttachedScope(
         card: CardDefinition,
@@ -478,7 +483,13 @@ object CardLinter {
             typeLine.isAura || typeLine.isEquipment || typeLine.isFortification ||
                 // A card can carry the target/cost without the subtype; CardValidator reports that
                 // mismatch on its own, and this check has no business double-reporting it.
-                script.auraTarget != null
+                script.auraTarget != null ||
+                // "When this enchantment enters, it becomes an Aura with enchant creature" (the Fate
+                // Reforged Forms): an ability of its own makes the card an Aura, so its printed
+                // "enchanted creature has …" statics apply once that ability attaches it.
+                (script.triggeredAbilities.map { it.effect } + script.activatedAbilities.map { it.effect }).any {
+                    ownEffectContains(lintJson.encodeToJsonElement(Effect.serializer(), it), BECOMES_AURA)
+                }
 
         if (attaches(card.typeLine, card.script) || card.equipCost != null ||
             card.keywordAbilities.any { it is KeywordAbility.Bestow }) return true
@@ -518,6 +529,8 @@ object CardLinter {
      *   than one opponent, the controller picks which); nothing else does.
      * - `TriggeringPlayer` / `ControllerOfTriggeringEntity` — triggered abilities only, because
      *   both are read off a trigger context that nothing else has.
+     * - `Random` ("… chosen at random") — activated or triggered abilities: both announcement
+     *   paths draw the target.
      *
      * Walks the JSON tree carrying which ability subtree we're inside, so the check covers every
      * container structurally (granted abilities, class levels, token abilities) regardless of which
@@ -540,19 +553,20 @@ object CardLinter {
                 val chooser = (element["chooser"] as? JsonPrimitive)?.contentOrNull
                 if (type in CHOOSER_BEARING_TARGET_TYPES) {
                     val misplaced = when (chooser) {
-                        "Opponent" -> !withinActivatedAbility && !withinTriggeredAbility
+                        "Opponent", "Random" -> !withinActivatedAbility && !withinTriggeredAbility
                         "TriggeringPlayer", "ControllerOfTriggeringEntity" -> !withinTriggeredAbility
                         else -> false
                     }
                     if (misplaced) {
                         val expected =
-                            if (chooser == "Opponent") "an activated or triggered ability"
+                            if (chooser == "Opponent" || chooser == "Random") "an activated or triggered ability"
                             else "a triggered ability"
                         // Name the printed wording, not just the enum: that is what lets an author
                         // recognise the clause they were modelling.
                         val wording = when (chooser) {
                             "Opponent" -> "… of an opponent's choice"
                             "TriggeringPlayer" -> "that player … of their choice"
+                            "Random" -> "target … chosen at random"
                             else -> "its controller chooses target …"
                         }
                         findings.add(
@@ -700,6 +714,7 @@ object CardLinter {
         put("SelectFromCollection" to "storeRemainder", write(Space.COLLECTION))
         put("ChoosePile" to "storeChosenAs", write(Space.COLLECTION))
         put("ChoosePile" to "storeOtherAs", write(Space.COLLECTION))
+        put("ShufflePile" to "storeAs", write(Space.COLLECTION))
         put("MoveCollection" to "storeMovedAs", write(Space.COLLECTION))
         put("SelectTarget" to "storeAs", write(Space.COLLECTION))
         put("FlipOntoBattlefield" to "storeTouchedAs", write(Space.COLLECTION))
@@ -791,6 +806,8 @@ object CardLinter {
         put("DistributeDamageAmongCollection" to "collectionName", read(Space.COLLECTION))
         put("DistinctEntitiesInCollections" to "collections", read(Space.COLLECTION))
         put("DistinctCardTypesInCollections" to "collections", read(Space.COLLECTION))
+        put("DistinctNamesInCollections" to "collections", read(Space.COLLECTION))
+        put("ShufflePile" to "from", read(Space.COLLECTION))
         put("ExcludeOtherCollection" to "otherCollectionName", read(Space.COLLECTION))
         put("VariableReference" to "variableName", read(Space.NUMBER))
         put("NameEqualsChosen" to "variableName", read(Space.CHOSEN))

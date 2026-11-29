@@ -681,6 +681,70 @@
     ]
 }
 
+// Contaminated Ground
+{
+    "name": "Contaminated Ground",
+    "manaCost": "{1}{B}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant land\nEnchanted land is a Swamp.\nWhenever enchanted land becomes tapped, its controller loses 2 life.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Contaminated Ground:1",
+                "trigger": "TapEvent",
+                "binding": "ATTACHED",
+                "effect": {
+                    "type": "LoseLife",
+                    "amount": {
+                        "type": "Fixed",
+                        "amount": 2
+                    },
+                    "target": "ControllerOfTriggeringEntity"
+                }
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "SetEnchantedLandType",
+                "landType": "Swamp"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "land"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "102",
+        "artist": "Rob Alexander",
+        "flavorText": "\"The Na Plateau is lost. Do not ask what happened, and never return there.\"\n—Nirthu, lone missionary",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/d/3d2ba8f3-58f5-43e5-9201-974ba58f56f8.jpg?1783941986",
+        "rulings": [
+            {
+                "date": "2010-06-15",
+                "text": "The enchanted land loses its existing land types and any abilities printed on it. It now has the land type Swamp and has the ability to tap to add {B}. Contaminated Ground doesn't change the enchanted land's name or whether it's legendary, basic, or snow."
+            },
+            {
+                "date": "2010-06-15",
+                "text": "Contaminated Ground's last ability triggers whenever the enchanted land becomes tapped for any reason, not just when it's tapped for mana."
+            },
+            {
+                "date": "2010-06-15",
+                "text": "If, while casting a spell or activating an ability, the enchanted land's controller taps the land for mana to pay for it, Contaminated Ground's ability triggers and goes on the stack on top of that spell or ability. Contaminated Ground's ability will resolve first."
+            },
+            {
+                "date": "2010-06-15",
+                "text": "On the other hand, the enchanted land's controller may tap the land for mana, let Contaminated Ground's ability trigger and go on the stack, then spend that mana to cast an instant or activate an ability in response. In that case, that instant or ability will resolve first."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
+}
+
 // Daggerback Basilisk
 {
     "name": "Daggerback Basilisk",
@@ -898,6 +962,75 @@
         "artist": "Izzy",
         "flavorText": "\"That would have brought shame to you as a mage. Tell you what—I'll keep your secret.\"\n—Noyan Dar, Tazeem lullmage",
         "imageUri": "https://cards.scryfall.io/normal/front/2/e/2efecdd9-bd3a-4b79-92da-6485589d5bde.jpg?1783941998"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
+// Domestication
+{
+    "name": "Domestication",
+    "manaCost": "{2}{U}{U}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nYou control enchanted creature.\nAt the beginning of your end step, if enchanted creature's power is 4 or greater, sacrifice this Aura.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Domestication:1",
+                "trigger": {
+                    "type": "StepEvent",
+                    "step": "END"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "SacrificeTarget",
+                    "target": "Self"
+                },
+                "interveningIf": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "EntityProperty",
+                        "entity": "EnchantedCreature",
+                        "numericProperty": "Power"
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 4
+                    }
+                }
+            }
+        ],
+        "staticAbilities": [
+            "ControlEnchantedPermanent"
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "61",
+        "rarity": "UNCOMMON",
+        "artist": "Jesper Ejsing",
+        "imageUri": "https://cards.scryfall.io/normal/front/e/1/e1f15831-8dfd-4232-875c-efa6744c9a12.jpg?1783941998",
+        "rulings": [
+            {
+                "date": "2010-06-15",
+                "text": "Domestication's triggered ability has an \"intervening 'if' clause.\" That means (1) the ability triggers only if the enchanted creature's power is 4 or greater as your end step begins, and (2) the ability does nothing if the enchanted creature's power is 3 or less by the time it resolves."
+            },
+            {
+                "date": "2010-06-15",
+                "text": "Domestication can target, and can enchant, a creature with power 4 or greater. The enchanted creature's power is checked only when the triggered ability triggers and resolves."
+            },
+            {
+                "date": "2010-06-15",
+                "text": "If an effect changes the enchanted creature's power until end of turn, it will still have the modified power during your end step."
+            }
+        ]
     },
     "colorIdentityOverride": [
         "BLUE"
@@ -2200,6 +2333,61 @@
     },
     "colorIdentityOverride": [
         "GREEN"
+    ]
+}
+
+// Mnemonic Wall
+{
+    "name": "Mnemonic Wall",
+    "manaCost": "{4}{U}",
+    "typeLine": "Creature — Wall",
+    "oracleText": "Defender\nWhen this creature enters, you may return target instant or sorcery card from your graveyard to your hand.",
+    "creatureStats": {
+        "power": 0,
+        "toughness": 4
+    },
+    "keywords": [
+        "DEFENDER"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Mnemonic Wall:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "MoveToZone",
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t0"
+                        },
+                        "destination": "Hand"
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetObject",
+                    "filter": {
+                        "baseFilter": "instant|sorcery own:you",
+                        "zone": "Graveyard"
+                    },
+                    "id": "t0"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "78",
+        "artist": "Vance Kovacs",
+        "flavorText": "\"I'd build an entire fortress of them if I could.\"\n—Mzali, Lighthouse archmage",
+        "imageUri": "https://cards.scryfall.io/normal/front/f/f/ffaebb4a-cb9b-4ac8-b661-3e63d9d984f4.jpg?1783941994"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
     ]
 }
 
@@ -3624,6 +3812,85 @@
             }
         ]
     }
+}
+
+// Traitorous Instinct
+{
+    "name": "Traitorous Instinct",
+    "manaCost": "{3}{R}",
+    "typeLine": "Sorcery",
+    "oracleText": "Gain control of target creature until end of turn. Untap that creature. Until end of turn, it gets +2/+0 and gains haste.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GainControl",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "duration": "EndOfTurn"
+                },
+                {
+                    "type": "TapUntap",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "tap": false
+                },
+                {
+                    "type": "ModifyStats",
+                    "powerModifier": {
+                        "type": "Fixed",
+                        "amount": 2
+                    },
+                    "toughnessModifier": {
+                        "type": "Fixed",
+                        "amount": 0
+                    },
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                {
+                    "type": "GrantKeyword",
+                    "keyword": "HASTE",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                }
+            ]
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "168",
+        "rarity": "UNCOMMON",
+        "artist": "Scott Chou",
+        "flavorText": "The horror lurched about like a puppet from a madman's nightmare, squeezing the life from its own kind.",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/6/d65b63ea-e3c3-465d-8cd9-7251cda9cc63.jpg?1783941970",
+        "rulings": [
+            {
+                "date": "2010-06-15",
+                "text": "You may target a creature you already control. You may target a creature that's already untapped."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
 }
 
 // Ulamog, the Infinite Gyre

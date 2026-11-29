@@ -174,7 +174,7 @@ class TurnManager(
             playerSpellsCastThisTurn = emptyMap(),
             spellsCastThisTurnByPlayer = emptyMap(),
             pendingSpellCopies = emptyList(),
-            pendingUncounterableSpells = emptyList(),
+            pendingNextSpellRiders = emptyList(),
             // "Next spell this turn has affinity" riders are turn-scoped — an unused grant (you
             // attacked with Don & Raph but cast no matching spell) must not leak into a later turn.
             pendingNextSpellAffinities = emptyList(),
@@ -184,6 +184,9 @@ class TurnManager(
             // riders (World War Hulk I) are turn-scoped too — an unused free cast must not leak
             // into a later turn.
             pendingFreeCastSpells = emptyList(),
+            // "The next time you cast … this turn, put that card into your hand instead" riders
+            // (Soulfire Grand Master) are turn-scoped as well.
+            pendingNextSpellResolveDestinations = emptyList(),
             // "For one spell this turn, … mana of any type" riders (North Star) likewise.
             pendingAnyManaTypeSpells = emptyList(),
             // "Spells you cast this turn cost {N} less" discounts (Will / Rowan, Scion of …) end
@@ -192,6 +195,7 @@ class TurnManager(
             spellCostModifiers = state.spellCostModifiers.filter { it.duration != Duration.EndOfTurn },
             spellWarpedThisTurn = false,
             damageCantBePreventedThisTurn = false,
+            isExtraTurn = false,
             // Kang the Conqueror's "during that turn, power-up abilities can't be activated" is
             // stamped against a future turn number, so it is *not* cleared at the boundary — only
             // stamps for turns that have already passed are dropped.
@@ -1345,7 +1349,10 @@ class TurnManager(
         }
         val turnResult = startTurn(spendPendingExtraTurn(state, nextTeam, began = true), nextPlayer)
         if (turnResult.outcome !is Outcome.Done) return turnResult
-        val result = finishTurnStart(applyExtraTurnRiders(turnResult.state, riders), nextPlayer, followUps)
+        // A member spending a pending extra turn makes this turn an extra turn (CR 500.7) —
+        // set after the turn boundary has cleared last turn's flag, so it holds for this turn only.
+        val begun = if (riders.isEmpty()) turnResult.state else turnResult.state.copy(isExtraTurn = true)
+        val result = finishTurnStart(applyExtraTurnRiders(begun, riders), nextPlayer, followUps)
         return result.copy(events = turnResult.events + result.events)
     }
 

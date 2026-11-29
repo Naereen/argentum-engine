@@ -9,8 +9,10 @@ import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.registry.PrintingRegistry
 import com.wingedsheep.engine.registry.TokenArtRegistry
 import com.wingedsheep.gameserver.coverage.SetCoverageService
+import com.wingedsheep.gameserver.deck.PrimordialCardPool
 import com.wingedsheep.mtg.sets.tokens.TokenArtData
 import com.wingedsheep.mtg.sets.MtgSetCatalog
+import com.wingedsheep.mtg.sets.printings.PrintingCatalog
 import com.wingedsheep.mtg.sets.basicLandsFallback
 import com.wingedsheep.mtg.sets.definitions.custom.JustOneGlassToken
 import com.wingedsheep.mtg.sets.definitions.custom.SekshaasEarlySleeper
@@ -63,7 +65,7 @@ class GameBeansConfig(
     }
 
     /**
-     * Per-printing index. Populated in two passes:
+     * Per-printing index. Populated in three passes:
      *
      * 1. Synthesised defaults from every registered card — one printing row per
      *    `CardDefinition` derived from its `setCode` + `metadata.collectorNumber`.
@@ -71,10 +73,9 @@ class GameBeansConfig(
      * 2. Explicit reprint rows contributed by each [MtgSet] via `MtgSet.printings`.
      *    Reprints overwrite synthesised entries with the same `(setCode, collectorNumber)`
      *    so a hand-curated reprint always wins over auto-derivation.
-     *
-     * Real Scryfall printing data lands in a later phase via a classpath-loaded jsonl;
-     * until then these two passes are enough for the deckbuilder picker and the
-     * game-init art override to function.
+     * 3. The Scryfall [PrintingCatalog] — every other paper printing of a registered card
+     *    (Secret Lair, promos, showcase/borderless, unauthored sets), registered as
+     *    *supplementary*: pinnable from the printing picker, but never a card's default art.
      */
     @Bean
     fun printingRegistry(cardRegistry: CardRegistry): PrintingRegistry = PrintingRegistry().apply {
@@ -84,7 +85,12 @@ class GameBeansConfig(
         for (set in MtgSetCatalog.all) {
             register(set.printings)
         }
+        registerSupplementary(PrintingCatalog.printings.filter { cardRegistry.getCard(it.name) != null })
     }
+
+    /** Primordial's per-pool printing index, shared by the deck validator and the card catalog. */
+    @Bean
+    fun primordialCardPool(printingRegistry: PrintingRegistry): PrimordialCardPool = PrimordialCardPool(printingRegistry)
 
     /**
      * Per-set token art. A token has no `CardDefinition` and no `Printing` row, so this is the
@@ -122,7 +128,12 @@ class GameBeansConfig(
                 val extrasByProduct = setCoverageService.limitedProducts(set.code)
                     .mapValues { (_, names) -> names.mapNotNull(extrasByName::get) }
                     .filterValues { it.isNotEmpty() }
-                if (pool.isEmpty()) null else set.code to set.toBoosterSetConfig(pool, extrasByProduct)
+                if (pool.isEmpty()) {
+                    null
+                } else {
+                    val guests = set.boosterGuestPool(cardRegistry)
+                    set.code to set.toBoosterSetConfig(pool + guests, extrasByProduct, guests.mapTo(hashSetOf()) { it.name })
+                }
             }
             .toMap()
     )
@@ -254,9 +265,26 @@ private fun MtgSet.boosterCardPool(
     return (eligibleOwnCards + packOnlyBasics + resolvedReprints).sortedBy { it.name }
 }
 
+/**
+ * The [MtgSet.boosterGuestCards] this set's packs open: each resolved from its source set's own
+ * booster pool, so it carries that set's art and rarity, and stamped `inBooster` — it is in this
+ * set's pack even where the source set's flag would say otherwise. A guest whose source set or
+ * card isn't implemented is skipped, like an unimplemented reprint.
+ */
+private fun MtgSet.boosterGuestPool(registry: CardRegistry): List<CardDefinition> =
+    boosterGuestCards.entries
+        .groupBy({ it.value }, { it.key })
+        .flatMap { (sourceCode, names) ->
+            val source = MtgSetCatalog.byCode(sourceCode) ?: return@flatMap emptyList()
+            source.boosterCardPool(registry, limitedCardNames = null)
+                .filter { it.name in names }
+                .map { it.copy(metadata = it.metadata.copy(inBooster = true)) }
+        }
+
 private fun MtgSet.toBoosterSetConfig(
     cards: List<CardDefinition>,
     extraCardsByProduct: Map<String, List<CardDefinition>>,
+    guestCardNames: Set<String>,
 ): BoosterGenerator.SetConfig {
     val defaultPoolNames = cards.mapTo(hashSetOf()) { it.name }
     return BoosterGenerator.SetConfig(
@@ -275,5 +303,6 @@ private fun MtgSet.toBoosterSetConfig(
         // default booster pool; optional product printings are counted in their product rows.
         printings = printings.filter { it.name in defaultPoolNames },
         variantChance = boosterVariantChance,
+        guestCardNames = guestCardNames,
     )
 }

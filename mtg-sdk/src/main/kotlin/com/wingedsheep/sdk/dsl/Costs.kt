@@ -154,12 +154,15 @@ object Costs {
      *
      * @param count how many cards to discard
      * @param atRandom when true, the engine picks the discarded cards at random (no player choice)
+     * @param sameName when true the discarded cards must all have the same name — "Discard two
+     *   nonland cards with the same name" (Sphinx of the Chimes)
      */
     fun Discard(
         filter: GameObjectFilter = GameObjectFilter.Any,
         count: Int = 1,
-        atRandom: Boolean = false
-    ): AbilityCost = AbilityCost.Atom(CostAtom.Discard(count, filter, random = atRandom))
+        atRandom: Boolean = false,
+        sameName: Boolean = false
+    ): AbilityCost = AbilityCost.Atom(CostAtom.Discard(count, filter, random = atRandom, sameName = sameName))
 
     /**
      * Discard [count] cards chosen at random (e.g. Meteor Storm's "Discard two cards at random").
@@ -340,11 +343,29 @@ object Costs {
         AbilityCost.Atom(CostAtom.ExileFrom(Zone.GRAVEYARD, filter, count))
 
     /**
+     * "Exile a creature card from your graveyard and pay its mana cost" (Back from the Brink): the
+     * exile atom that picks one card matching [filter] from your graveyard, plus
+     * [AbilityCost.ExiledCardManaCost], which the engine prices against the card picked. Read the
+     * card at resolution with `CardSource.ExiledAsCost`.
+     */
+    fun ExileAndPayItsManaCost(filter: GameObjectFilter = GameObjectFilter.Any): AbilityCost = AbilityCost.Composite(
+        listOf(AbilityCost.Atom(CostAtom.ExileFrom(Zone.GRAVEYARD, filter, 1)), AbilityCost.ExiledCardManaCost)
+    )
+
+    /**
      * "Exile a card from your hand" — exile [count] cards matching [filter] from the activating
      * player's hand (Q, Stacking the Deck's granted exile ability).
      */
     fun ExileFromHand(count: Int = 1, filter: GameObjectFilter = GameObjectFilter.Any): AbilityCost =
         AbilityCost.Atom(CostAtom.ExileFrom(Zone.HAND, filter, count))
+
+    /**
+     * "Exile an instant or sorcery spell you control" — exile [count] spells matching [filter] that
+     * the activating player controls from the stack (Nivmagus Elemental). An exiled spell leaves
+     * the stack without being countered, so it never resolves.
+     */
+    fun ExileSpellYouControl(count: Int = 1, filter: GameObjectFilter = GameObjectFilter.Any): AbilityCost =
+        AbilityCost.Atom(CostAtom.ExileFrom(Zone.STACK, filter, count))
 
     /**
      * "Exile another [filter] card from your graveyard" — the graveyard exile cost of an ability
@@ -809,6 +830,30 @@ object Costs {
                 action = PermanentCostAction.SACRIFICE,
                 xMeasure = VariableCostMeasure.COUNT,
                 exactly = DynamicAmount.XValue
+            )
+        )
+
+        /**
+         * Tap a variable number (at least [minCount]) of untapped permanents matching [filter] you
+         * control — the tapping twin of [SacrificePermanents]. The default floor of 0 is "tap any
+         * number of untapped creatures you control" (Burn at the Stake): tapping none is a legal
+         * payment. The tapped permanents are recorded on the spell, so
+         * `DynamicAmounts.permanentsTappedAsCost()` counts them ("for each creature tapped this
+         * way") and `EffectTarget.TappedAsCost(i)` / `CardSource.TappedAsCost` name them.
+         *
+         * Tapping this way is a cost, not the `{T}` symbol, so summoning sickness (CR 302.6)
+         * doesn't apply; only untapped permanents may be chosen (CR 701.26a).
+         */
+        fun TapPermanentsVariable(
+            filter: GameObjectFilter = GameObjectFilter.Creature,
+            minCount: Int = 0
+        ): AdditionalCost = AdditionalCost.Atom(
+            CostAtom.VariablePermanents(
+                filter = filter,
+                minCount = minCount,
+                excludeSelf = false,
+                action = PermanentCostAction.TAP,
+                xMeasure = VariableCostMeasure.COUNT
             )
         )
 

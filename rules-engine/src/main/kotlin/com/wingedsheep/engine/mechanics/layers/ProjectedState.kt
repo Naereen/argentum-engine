@@ -46,6 +46,15 @@ data class ActiveEnchantmentRestriction(
     val survivesSourceAbilityRemoval: Boolean = false
 )
 
+/**
+ * One sparing protection grant behind a `PROTECTION_FROM_*` keyword: the permanent whose effect
+ * granted it and which attachments that effect doesn't remove. See [ProjectedValues.protectionSpares].
+ */
+data class ProtectionSparing(
+    val sourceId: EntityId,
+    val spares: com.wingedsheep.sdk.scripting.ProtectionSpares
+)
+
 data class ProjectedValues(
     val power: Int? = null,
     val toughness: Int? = null,
@@ -61,7 +70,7 @@ data class ProjectedValues(
     val name: String? = null,
     val keywords: Set<String> = emptySet(),
     /**
-     * How many continuous effects granted each `RENOWN_<n>` string in [keywords] since the last "loses all abilities" or removal of that
+     * How many continuous effects granted each `RENOWN_<n>` (or bare `EXALTED`) string in [keywords] since the last "loses all abilities" or removal of that
      * keyword. [keywords] is a set, so two "attacking creatures you control have renown 1" grants
      * leave one `RENOWN_1`; this keeps the second instance, which CR 702.112c makes a second
      * trigger. Printed keywords are not counted. Read it through [ProjectedState.grantedKeywordInstances],
@@ -78,6 +87,20 @@ data class ProjectedValues(
      */
     val staticAbilitySourceIds: List<EntityId> = emptyList(),
     val enchantmentRestrictions: List<ActiveEnchantmentRestriction> = emptyList(),
+    /**
+     * For each `PROTECTION_FROM_*` keyword in [keywords] held *only* by grants that spare some
+     * attachments ("This effect doesn't remove this Aura"), those grants. A keyword absent here
+     * has at least one ordinary holder — printed, or a grant that spares nothing — and removes
+     * every attachment with its quality. Read through [ProjectedState.protectionRemovesAttachment].
+     */
+    val protectionSpares: Map<String, List<ProtectionSparing>> = emptyMap(),
+    /**
+     * Keywords this object "can't have or gain" (a [Modification.RemoveKeyword] with
+     * `prohibitsGain`). Read through [ProjectedState.cantGainKeyword]: a resolving grant of one of
+     * these is never created for this object (Archetype rulings), so it stays off even after the
+     * prohibition ends.
+     */
+    val prohibitedKeywords: Set<String> = emptySet(),
     val colors: Set<String> = emptySet(),
     val types: Set<String> = emptySet(),
     val subtypes: Set<String> = emptySet(),
@@ -323,6 +346,33 @@ class ProjectedState(
     fun hasKeyword(entityId: EntityId, keyword: String): Boolean =
         getKeywords(entityId).contains(keyword)
 
+    /** Whether [entityId] "can't have or gain" [keyword] — see [ProjectedValues.prohibitedKeywords]. */
+    fun cantGainKeyword(entityId: EntityId, keyword: String): Boolean =
+        projectedValues[entityId]?.prohibitedKeywords?.contains(keyword) == true
+
+    /**
+     * Whether [entityId]'s protection keyword [keyword] would remove [attachmentId] from it under
+     * the unattached-attachment state-based action (CR 704.5m/n): it has the keyword, and not
+     * every effect giving it spares this attachment ([com.wingedsheep.sdk.scripting.ProtectionSpares]).
+     * Sparing is per effect — one ordinary holder of the same keyword still removes it.
+     */
+    fun protectionRemovesAttachment(
+        entityId: EntityId,
+        keyword: String,
+        attachmentId: EntityId,
+        attachmentIsAura: Boolean
+    ): Boolean {
+        if (!hasKeyword(entityId, keyword)) return false
+        val grants = projectedValues[entityId]?.protectionSpares?.get(keyword) ?: return true
+        return grants.any { grant ->
+            when (grant.spares) {
+                com.wingedsheep.sdk.scripting.ProtectionSpares.NONE -> true
+                com.wingedsheep.sdk.scripting.ProtectionSpares.SELF -> grant.sourceId != attachmentId
+                com.wingedsheep.sdk.scripting.ProtectionSpares.AURAS -> !attachmentIsAura
+            }
+        }
+    }
+
     /**
      * The number of instances of the granted keyword string [keyword] the object has — one per
      * continuous effect that granted it (see [ProjectedValues.grantedKeywordInstances]), zero when
@@ -333,6 +383,17 @@ class ProjectedState(
         val values = projectedValues[entityId] ?: return 0
         if (keyword !in values.keywords) return 0
         return maxOf(1, values.grantedKeywordInstances[keyword] ?: 0)
+    }
+
+    /**
+     * How many continuous effects granted [keyword] to the object — the raw tally behind
+     * [grantedKeywordInstances], zero when no grant put it there (printed, or from a keyword
+     * counter). For keywords whose instances also come from elsewhere, e.g. exalted.
+     */
+    fun keywordGrantCount(entityId: EntityId, keyword: String): Int {
+        val values = projectedValues[entityId] ?: return 0
+        if (keyword !in values.keywords) return 0
+        return values.grantedKeywordInstances[keyword] ?: 0
     }
 
     fun hasKeyword(entityId: EntityId, keyword: Keyword): Boolean =
@@ -544,6 +605,8 @@ internal fun buildIntermediateProjectedState(
             staticAbilities = v.staticAbilities.toList(),
             staticAbilitySourceIds = v.staticAbilitySourceIds.toList(),
             enchantmentRestrictions = v.enchantmentRestrictions.toList(),
+            protectionSpares = if (v.protectionSpares.isEmpty()) emptyMap() else v.protectionSpares.mapValues { it.value.toList() },
+            prohibitedKeywords = v.prohibitedKeywords.toSet(),
             colors = v.colors.toSet(),
             types = v.types.toSet(),
             subtypes = v.subtypes.toSet(),

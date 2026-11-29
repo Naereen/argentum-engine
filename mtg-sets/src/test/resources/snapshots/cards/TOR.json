@@ -817,6 +817,73 @@
     ]
 }
 
+// Grim Lavamancer
+{
+    "name": "Grim Lavamancer",
+    "manaCost": "{R}",
+    "typeLine": "Creature — Human Wizard",
+    "oracleText": "{R}, {T}, Exile two cards from your graveyard: This creature deals 2 damage to any target.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Grim Lavamancer:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{R}"
+                            }
+                        },
+                        "CostTap",
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomExileFrom",
+                                "zone": "Graveyard",
+                                "count": 2
+                            }
+                        }
+                    ]
+                },
+                "effect": {
+                    "type": "DealDamage",
+                    "amount": {
+                        "type": "Fixed",
+                        "amount": 2
+                    },
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                "targetRequirements": [
+                    {
+                        "type": "AnyTarget",
+                        "id": "t0"
+                    }
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "100",
+        "rarity": "RARE",
+        "artist": "Jim Nelson",
+        "flavorText": "\"Fools dig for water, corpses, or gold. The earth's real treasure is far deeper.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/d/5dd72697-24be-42c7-a6d9-a837bdbd4662.jpg"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Hypochondria
 {
     "name": "Hypochondria",
@@ -1173,6 +1240,63 @@
     ]
 }
 
+// Mutilate
+{
+    "name": "Mutilate",
+    "manaCost": "{2}{B}{B}",
+    "typeLine": "Sorcery",
+    "oracleText": "All creatures get -1/-1 until end of turn for each Swamp you control.",
+    "script": {
+        "spellEffect": {
+            "type": "ForEach",
+            "space": {
+                "type": "IterationSpace.Group",
+                "filter": {
+                    "baseFilter": "creature"
+                }
+            },
+            "body": {
+                "type": "ModifyStats",
+                "powerModifier": {
+                    "type": "Multiply",
+                    "amount": {
+                        "type": "AggregateBattlefield",
+                        "player": "You",
+                        "filter": "land Swamp"
+                    },
+                    "multiplier": -1
+                },
+                "toughnessModifier": {
+                    "type": "Multiply",
+                    "amount": {
+                        "type": "AggregateBattlefield",
+                        "player": "You",
+                        "filter": "land Swamp"
+                    },
+                    "multiplier": -1
+                },
+                "target": "IterationEntity"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "73",
+        "rarity": "RARE",
+        "artist": "Eric Peterson",
+        "flavorText": "\"They appreciate my handiwork. I hear their joy in every scream.\"\n—Chainer, dementia master",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/1/6189cab3-1963-4590-9cbc-7ab4a693d7c6.jpg?1783945154",
+        "rulings": [
+            {
+                "date": "2012-07-01",
+                "text": "The effect is based on the number of Swamps you control when Mutilate resolves. Only creatures on the battlefield at that time will be affected. The effect won't change later in the turn, even if the number of Swamps you control changes."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
+}
+
 // Nantuko Cultivator
 {
     "name": "Nantuko Cultivator",
@@ -1515,6 +1639,40 @@
     },
     "colorIdentityOverride": [
         "RED"
+    ]
+}
+
+// Pay No Heed
+{
+    "name": "Pay No Heed",
+    "manaCost": "{W}",
+    "typeLine": "Instant",
+    "oracleText": "Prevent all damage a source of your choice would deal this turn.",
+    "script": {
+        "spellEffect": {
+            "type": "PreventDamageShield",
+            "direction": "FromTarget",
+            "sourceFilter": "PreventFromChosen"
+        }
+    },
+    "metadata": {
+        "collectorNumber": "12",
+        "artist": "Adam Rex",
+        "flavorText": "\"Inhale life. Exhale pain.\"\n—Mystic elder",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/5/9520a1be-db77-4f31-a67d-6309a3ddc566.jpg?1783945168",
+        "rulings": [
+            {
+                "date": "2013-07-01",
+                "text": "Pay No Heed doesn't target anything. You can choose a source with hexproof, for example. You choose the damage source as Pay No Heed resolves."
+            },
+            {
+                "date": "2013-07-01",
+                "text": "If the chosen source is a permanent spell, damage dealt later in the turn by the permanent it becomes will also be prevented."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "WHITE"
     ]
 }
 

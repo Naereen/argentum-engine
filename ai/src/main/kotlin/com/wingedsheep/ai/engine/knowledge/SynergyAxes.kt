@@ -1,5 +1,6 @@
 package com.wingedsheep.ai.engine.knowledge
 
+import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.scripting.KeywordAbility
@@ -8,20 +9,33 @@ import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.CardScript
 import com.wingedsheep.sdk.scripting.AbilityCost
+import com.wingedsheep.sdk.scripting.ActivationRestriction
 import com.wingedsheep.sdk.scripting.AdditionalCost
 import com.wingedsheep.sdk.scripting.EventPattern
 import com.wingedsheep.sdk.scripting.GameObjectFilter
+import com.wingedsheep.sdk.scripting.CompositeStaticAbility
+import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
 import com.wingedsheep.sdk.scripting.GrantActivatedAbility
+import com.wingedsheep.sdk.scripting.GrantDynamicStats
+import com.wingedsheep.sdk.scripting.GrantKeyword
+import com.wingedsheep.sdk.scripting.ModifyStats
+import com.wingedsheep.sdk.scripting.ModifySpellCost
+import com.wingedsheep.sdk.scripting.SpellCostTarget
+import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.sdk.scripting.GrantTriggeredAbility
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
 import com.wingedsheep.sdk.scripting.TriggerBinding
+import com.wingedsheep.sdk.scripting.TriggeredAbility
 import com.wingedsheep.sdk.scripting.conditions.Compare
+import com.wingedsheep.sdk.scripting.conditions.PermanentTypeEnteredBattlefieldThisTurn
 import com.wingedsheep.sdk.scripting.conditions.ComparisonOperator
 import com.wingedsheep.sdk.scripting.conditions.Condition
 import com.wingedsheep.sdk.scripting.conditions.PermanentLeftBattlefieldThisTurn
+import com.wingedsheep.sdk.scripting.conditions.PlayerCastSpellsThisTurn
 import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.effects.AddCountersEffect
 import com.wingedsheep.sdk.scripting.effects.AddDynamicCountersEffect
+import com.wingedsheep.sdk.scripting.effects.DoubleCountersEffect
 import com.wingedsheep.sdk.scripting.effects.MoveAllCountersEffect
 import com.wingedsheep.sdk.scripting.effects.MoveAllLastKnownCountersEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCountersEachKindMissingEffect
@@ -30,18 +44,23 @@ import com.wingedsheep.sdk.scripting.effects.MoveCountersEffect
 import com.wingedsheep.sdk.scripting.effects.CardSource
 import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CopyEachSpellCastEffect
+import com.wingedsheep.sdk.scripting.events.DamageType
+import com.wingedsheep.sdk.scripting.events.Recipient
 import com.wingedsheep.sdk.scripting.events.SpellCastPredicate
 import com.wingedsheep.sdk.scripting.effects.CopyEachTargetSpellEffect
 import com.wingedsheep.sdk.scripting.effects.CopyNextSpellCastEffect
 import com.wingedsheep.sdk.scripting.effects.CopyTargetSpellEffect
 import com.wingedsheep.sdk.scripting.effects.CopyTargetSpellOrAbilityEffect
+import com.wingedsheep.sdk.scripting.effects.CreateTokenCopyOfChosenPermanentEffect
 import com.wingedsheep.sdk.scripting.effects.CreateTokenCopyOfSourceEffect
 import com.wingedsheep.sdk.scripting.effects.CreateTokenCopyOfTargetEffect
 import com.wingedsheep.sdk.scripting.effects.CreateTokenEffect
 import com.wingedsheep.sdk.scripting.effects.PreventDamageEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.CreateDelayedTriggerEffect
+import com.wingedsheep.sdk.scripting.effects.GrantKeywordToSpellEffect
 import com.wingedsheep.sdk.scripting.effects.CreateGlobalTriggeredAbilityEffect
+import com.wingedsheep.sdk.scripting.effects.SacrificeEffect
 import com.wingedsheep.sdk.scripting.effects.SacrificeTargetEffect
 import com.wingedsheep.sdk.scripting.effects.ForEachEffect
 import com.wingedsheep.sdk.scripting.effects.FilterCollectionEffect
@@ -56,6 +75,7 @@ import com.wingedsheep.sdk.scripting.targets.TargetOpponent
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 import com.wingedsheep.sdk.scripting.targets.TargetSpellOrPermanent
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
+import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
@@ -134,6 +154,11 @@ data class SynergyProfile(
     val everyTribe: Boolean = false,
     /** Converts our creatures to one chosen tribe; it is not itself a member of every tribe. */
     val grantsChosenTribe: Boolean = false,
+    /**
+     * Pays off "the chosen creature type" (Door of Destinies, Banner of Kinship): its controller
+     * names a type as it enters, so it rewards whichever tribe the deck has the most of.
+     */
+    val rewardsChosenTribe: Boolean = false,
     val asks: List<CardAsk> = emptyList(),
     val card: CardDefinition? = null,
     val standsAlone: Boolean = false,
@@ -143,10 +168,10 @@ data class SynergyProfile(
     /** No synergy reading at all — though [card] may still match another card's [asks]. */
     val isEmpty: Boolean
         get() = feeds.isEmpty() && rewards.isEmpty() && tribes.isEmpty() && tribesRewarded.isEmpty() &&
-            !everyTribe && !grantsChosenTribe && asks.isEmpty() && punishes.isEmpty()
+            !everyTribe && !grantsChosenTribe && !rewardsChosenTribe && asks.isEmpty() && punishes.isEmpty()
 
     /** Rewards an axis or asks for a kind of card: a card whose value hangs on the rest of the deck. */
-    val isPayoff: Boolean get() = grantsChosenTribe || rewards.isNotEmpty() || tribesRewarded.isNotEmpty() || asks.isNotEmpty()
+    val isPayoff: Boolean get() = grantsChosenTribe || rewardsChosenTribe || rewards.isNotEmpty() || tribesRewarded.isNotEmpty() || asks.isNotEmpty()
 
     /** Feeds an axis, is (or makes) some creature type, or is a printed card some ask can match. */
     val isFeeder: Boolean get() = feeds.isNotEmpty() || tribes.isNotEmpty() || everyTribe || card != null
@@ -186,9 +211,9 @@ data class SynergyProfile(
  *    [CardIntentAnalyzer] tags with), its activation and additional costs (a sacrifice), its
  *    keywords (lifelink) and its type line (a creature enters; an instant is cast).
  *
- * Deliberately narrow: static abilities that reward a resource ("creatures you control with +1/+1
- * counters have trample") and keyword mechanics that make tokens on their own (afterlife,
- * fabricate) are not read, so they score as no synergy rather than a guessed one. A false negative
+ * Deliberately narrow: static abilities are read only where they help nothing but the resource
+ * (+1/+1-counter keyword grants, anthems for your tokens), and keyword mechanics that make tokens
+ * on their own (afterlife, fabricate) are not read, so they score as no synergy rather than a guessed one. A false negative
  * costs a missed bonus; a false positive would pull a deck toward cards that do nothing together.
  *
  * Memoized per card name, like [CardIntentAnalyzer] and [GraveyardSynergy].
@@ -212,8 +237,40 @@ object SynergyAxes {
                 // Rider, Angelic Accord, Restless Bloodseeker): the turn's life-gained tracker as the
                 // gate pays off what the lifegain axis feeds — a lifelinker, a gain-life spell.
                 if (readsLifeGainedThisTurn(ability.interveningIf)) add(SynergyAxis.LIFEGAIN)
+                // "If you've cast a noncreature spell this turn" as the gate pays off what the spells
+                // axis feeds, like a "whenever you cast a noncreature spell" trigger does.
+                if (readsSpellsCastThisTurn(ability.interveningIf)) add(SynergyAxis.SPELLS)
+                // "If you had another creature enter the battlefield under your control last turn"
+                // (Ephara, God of the Polis), "if a creature entered under your control this turn": the
+                // entry count as the gate pays off what the creatures-enter axis feeds.
+                if (readsCreaturesEntered(ability.interveningIf)) add(SynergyAxis.CREATURES_ENTER)
             }
+            // "Activate only if you've cast a noncreature spell this turn" (Tapestry of the Ages): with
+            // no instant or sorcery cast first the ability is dead, so it cashes in the deck's spells.
+            if (scripts.any { script ->
+                    script.activatedAbilities.any { ability -> ability.restrictions.any(::spellsCastGate) }
+                }
+            ) add(SynergyAxis.SPELLS)
             if (Keyword.PROWESS in card.keywords) add(SynergyAxis.SPELLS)
+            // "Instant and sorcery spells cost {2} less to cast" (Arcane Melee), "instant and
+            // sorcery spells you cast cost {1} less" (Goblin Electromancer): a discount that reaches
+            // only instants and sorceries saves nothing until the deck casts them.
+            if (scripts.any { script -> script.staticAbilities.any(::discountsSpells) }) add(SynergyAxis.SPELLS)
+            // "Exile an instant or sorcery spell you control: …" (Nivmagus Elemental) spends the
+            // deck's spells as its cost: with none cast, the ability can't be activated.
+            if (scripts.any { script -> script.activatedAbilities.any { exilesOwnSpell(it.cost) } }) {
+                add(SynergyAxis.SPELLS)
+            }
+            // A damage amplifier whose sources are our instants and sorceries ("if a red instant or
+            // sorcery spell you control would deal damage, it deals that much damage plus 2",
+            // Pyromancer's Gauntlet) does nothing until the deck's burn spells deal that damage.
+            if (scripts.any { script ->
+                    script.replacementEffects.any { replacement ->
+                        DamageAmplifiers.reads(replacement) &&
+                            namesSpells((replacement.appliesTo as EventPattern.DamageEvent).source)
+                    }
+                }
+            ) add(SynergyAxis.SPELLS)
             if (GraveyardSynergy.isPayoff(card)) add(SynergyAxis.GRAVEYARD)
             // The processor cost spends an opponent's exiled card: with none there, the ability
             // can't be activated and the spell can't be cast.
@@ -251,6 +308,46 @@ object SynergyAxes {
                         script.triggeredAbilities.any { copiesSpells(it.effect, it.allTargetRequirements) }
                 }
             ) add(SynergyAxis.SPELLS)
+            // The same copy handed to our host — Dual Casting's "enchanted creature has '{R}, {T}: Copy
+            // target instant or sorcery spell you control'" — is ours to activate, so it cashes in the
+            // deck's spells like the printed ability would. A curse's grant is the opponent's.
+            if (scripts.any { script ->
+                    !TargetPolarityAnalyzer.cursesHost(script.staticAbilities) &&
+                        script.staticAbilities.any { static ->
+                            static is GrantActivatedAbility && static.filter.scope == Scope.AttachedTo &&
+                                copiesSpells(static.ability.effect, static.ability.targetRequirements)
+                        }
+                }
+            ) add(SynergyAxis.SPELLS)
+            // "Enters with a +1/+1 counter on it for each other creature you control with a +1/+1
+            // counter on it" (Avatar of the Resolute): the count cashes in the counters the deck has
+            // already put down — with none placed, it enters bare.
+            if (scripts.any { script -> script.replacementEffects.any(::countsOwnPlusCounters) }) {
+                add(SynergyAxis.PLUS_COUNTERS)
+            }
+            // A trigger that only watches our creatures carrying a +1/+1 counter — "whenever a creature
+            // you control with a +1/+1 counter on it deals combat damage to a player" (Bred for the
+            // Hunt) — and a spell that can only target one ("target creature you control with a
+            // +1/+1 counter on it fights …", Mutant's Prey) are dead until the deck puts counters down.
+            if (scripts.any { script ->
+                    script.triggeredAbilities.any {
+                        it.binding != TriggerBinding.SELF && watchesOwnPlusCounterCarrier(it.trigger)
+                    } || script.targetRequirements.any(::targetsOwnPlusCounterCarrier)
+                }
+            ) add(SynergyAxis.PLUS_COUNTERS)
+            // "Each creature you control with a +1/+1 counter on it has trample" (Crowned Ceratok,
+            // Mer-Ek Nightblade's deathtouch): the grant reaches only the creatures the deck has
+            // already put a +1/+1 counter on — with none placed, it gives nothing.
+            if (scripts.any { script ->
+                    script.staticAbilities.any {
+                        it is com.wingedsheep.sdk.scripting.GrantKeywordByCounter &&
+                            it.counterType == CounterType.PLUS_ONE_PLUS_ONE
+                    }
+                }
+            ) add(SynergyAxis.PLUS_COUNTERS)
+            // "Creature tokens you control get +1/+1" (Intangible Virtue, Phantom General): the
+            // anthem reaches only the tokens the deck makes — with none made, it helps nothing.
+            if (scripts.any { script -> script.staticAbilities.any(::helpsOwnTokens) }) add(SynergyAxis.TOKENS)
         }
         val feeds = buildSet {
             scripts.forEach { addAll(feedsOf(it, card.typeLine.isCreature)) }
@@ -280,6 +377,7 @@ object SynergyAxes {
             tribesRewarded = CreatureTypeSynergy.rewarded(card),
             everyTribe = CreatureTypeSynergy.everyType(card),
             grantsChosenTribe = CreatureTypeSynergy.grantsChosenTribe(card),
+            rewardsChosenTribe = CreatureTypeSynergy.rewardsChosenTribe(card),
             asks = CardAsks.of(card),
             card = card,
             standsAlone = CardIntentAnalyzer.analyze(card).tags.any { it in ANSWERS },
@@ -296,11 +394,55 @@ object SynergyAxes {
         condition is Compare && condition.left == DynamicAmount.TurnTracking(Player.You, TurnTracker.LIFE_GAINED) &&
             (condition.operator == ComparisonOperator.GTE || condition.operator == ComparisonOperator.GT)
 
+    /**
+     * Whether [condition] asks that we have cast an instant, sorcery or noncreature spell this turn
+     * (`Conditions.YouCastSpellsThisTurn(filter = Noncreature)`). "If you've cast a spell this turn"
+     * counts creature spells too, so it is no spells payoff — as for a cast trigger ([rewardsSpells]).
+     */
+    private fun readsSpellsCastThisTurn(condition: Condition?): Boolean =
+        condition is PlayerCastSpellsThisTurn && condition.player == Player.You && rewardsSpells(condition.filter)
+
+    /**
+     * Whether [condition] asks that one or more creatures entered the battlefield under our control
+     * this turn or last turn — the entry-log amounts compared upward, or the card-type-entered check.
+     */
+    private fun readsCreaturesEntered(condition: Condition?): Boolean = when (condition) {
+        is Compare -> (condition.operator == ComparisonOperator.GTE || condition.operator == ComparisonOperator.GT) &&
+            when (val left = condition.left) {
+                is DynamicAmount.CardTypeEnteredUnderControlThisTurn ->
+                    left.player == Player.You && left.cardType == CardType.CREATURE
+                is DynamicAmount.CardTypeEnteredUnderControlLastTurn ->
+                    left.player == Player.You && left.cardType == CardType.CREATURE
+                else -> false
+            }
+        is PermanentTypeEnteredBattlefieldThisTurn -> condition.player == Player.You && condition.cardType == CardType.CREATURE
+        else -> false
+    }
+
+    private fun spellsCastGate(restriction: ActivationRestriction): Boolean = when (restriction) {
+        is ActivationRestriction.OnlyIfCondition -> readsSpellsCastThisTurn(restriction.condition)
+        is ActivationRestriction.All -> restriction.restrictions.any(::spellsCastGate)
+        else -> false
+    }
+
     private val matchCache = ConcurrentHashMap<Pair<String, GameObjectFilter>, Boolean>()
 
     /** [PrintedFilter.matches], memoized per card name and filter; an unreadable answer is a no. */
     internal fun matches(card: CardDefinition, filter: GameObjectFilter): Boolean =
         matchCache.getOrPut(card.name to filter) { PrintedFilter.matches(card, filter) == true }
+
+    /** A static that pumps or grants a keyword only to tokens you control. */
+    private fun helpsOwnTokens(ability: StaticAbility): Boolean = when (ability) {
+        is ConditionalStaticAbility -> helpsOwnTokens(ability.ability)
+        is CompositeStaticAbility -> ability.abilities.any(::helpsOwnTokens)
+        is ModifyStats -> ability.powerBonus + ability.toughnessBonus > 0 && ownTokens(ability.filter.baseFilter)
+        is GrantDynamicStats -> ownTokens(ability.filter.baseFilter)
+        is GrantKeyword -> ownTokens(ability.filter.baseFilter)
+        else -> false
+    }
+
+    private fun ownTokens(filter: GameObjectFilter): Boolean =
+        filter.controllerPredicate == ControllerPredicate.ControlledByYou && CardPredicate.IsToken in filter.cardPredicates
 
     // ── Rewards ────────────────────────────────────────────────────────────────
 
@@ -345,6 +487,14 @@ object SynergyAxes {
                 (rewardsSpells(pattern.spellFilter) || pattern.requires.any(::requiresTargeting))
             ) setOf(SynergyAxis.SPELLS)
             else emptySet()
+        // "Whenever an instant or sorcery spell you control deals damage" (Blaze Commando, Satyr
+        // Firedancer, Bloodfeather Phoenix) is paid off by the deck's burn spells.
+        is EventPattern.DealsDamageEvent ->
+            pattern.sourceFilter.let { filter ->
+                if (filter != null &&
+                    filter.controllerPredicate == ControllerPredicate.ControlledByYou && rewardsSpells(filter)
+                ) setOf(SynergyAxis.SPELLS) else emptySet()
+            }
         // "Whenever you cast your second spell each turn" (Pyromancer's Assault) pays off a turn of
         // two spells, which the deck's cheap instants and sorceries are what make possible.
         is EventPattern.NthSpellCastEvent ->
@@ -352,6 +502,15 @@ object SynergyAxes {
                 pattern.spellFilter.let { it == null || rewardsSpells(it) }
             ) setOf(SynergyAxis.SPELLS)
             else emptySet()
+        // "Whenever a creature you control becomes the target of an instant or sorcery spell" (Wild
+        // Defiance, Silverfur Partisan) fires on the deck's own pump and protection spells: with no
+        // instants or sorceries aimed at our creatures, it waits on the opponent's removal alone.
+        is EventPattern.BecomesTargetEvent ->
+            pattern.sourceFilter.let { source ->
+                if (source != null && !pattern.byOpponent && pattern.includeObjectTargets &&
+                    !opponents(pattern.targetFilter) && rewardsSpells(source)
+                ) setOf(SynergyAxis.SPELLS) else emptySet()
+            }
         // "Whenever a spell or ability you control counters a spell" (Baral) cashes in the deck's
         // counterspells — instants, which is what feeds the spells axis.
         is EventPattern.CounterSpellEvent ->
@@ -367,6 +526,17 @@ object SynergyAxes {
     }
 
     /** "Whenever you cast an instant or sorcery / a noncreature spell" — not "whenever you cast a spell". */
+    /** A [ModifySpellCost] discount on the instants and sorceries we cast (alone, or with everyone). */
+    private fun discountsSpells(static: StaticAbility): Boolean {
+        if (static !is ModifySpellCost || CardIntentAnalyzer.taxes(static.modification)) return false
+        val filter = when (val target = static.target) {
+            is SpellCostTarget.YouCast -> target.filter
+            is SpellCostTarget.AnyCaster -> target.filter
+            else -> return false
+        }
+        return namesSpells(filter)
+    }
+
     private fun rewardsSpells(filter: GameObjectFilter): Boolean =
         predicates(filter).any { it in SPELL_PREDICATES }
 
@@ -392,6 +562,19 @@ object SynergyAxes {
     /** Every card predicate the filter names, with `Or` unions ("instant or sorcery") flattened. */
     private fun predicates(filter: GameObjectFilter): List<CardPredicate> =
         (filter.cardPredicates + filter.anyOf.flatMap { it.cardPredicates }).flatMap(::flatten)
+
+    /**
+     * Whether some branch of [filter] is an instant, sorcery or noncreature spell, looking through
+     * the `And` a coloured branch is ("red instant or sorcery spell … or red planeswalker").
+     */
+    private fun namesSpells(filter: GameObjectFilter): Boolean {
+        fun deep(p: CardPredicate): List<CardPredicate> = when (p) {
+            is CardPredicate.Or -> p.predicates.flatMap(::deep)
+            is CardPredicate.And -> p.predicates.flatMap(::deep)
+            else -> listOf(p)
+        }
+        return (filter.cardPredicates + filter.anyOf.flatMap { it.cardPredicates }).flatMap(::deep).any { it in SPELL_PREDICATES }
+    }
 
     private fun flatten(predicate: CardPredicate): List<CardPredicate> =
         if (predicate is CardPredicate.Or) predicate.predicates.flatMap(::flatten) else listOf(predicate)
@@ -504,6 +687,9 @@ object SynergyAxes {
             if (leaf is SacrificeTargetEffect && !leaf.sacrificedByItsController &&
                 sacrificesACreature(leaf.target, requirements, creatureSource)
             ) add(SynergyAxis.DEATH)
+            // "Sacrifice another creature" (Disciple of Bolas): the resolving player — us, outside an
+            // opponent-run ForEach (skipped above) — sacrifices a creature of their own.
+            if (leaf is SacrificeEffect && couldBeCreature(leaf.filter)) add(SynergyAxis.DEATH)
             // The reaction a prevention shield carries ("for each 1 damage prevented this way,
             // create a 2/1 Inkling", Inkshield) produces what it does when the shield fires.
             if (leaf is PreventDamageEffect) leaf.onPrevented?.let { addAll(effectFeeds(it, creatureSource)) }
@@ -537,13 +723,28 @@ object SynergyAxes {
         // A creature token is a body that enters and a body to sacrifice.
         is CreateTokenEffect, is CreateTokenCopyOfSourceEffect, is CreateTokenCopyOfTargetEffect ->
             setOf(SynergyAxis.TOKENS, SynergyAxis.CREATURES_ENTER, SynergyAxis.DEATH)
+        // Populate-style copies a chosen permanent; only a creature copy is a body (Calix copies enchantments).
+        is CreateTokenCopyOfChosenPermanentEffect ->
+            if (couldBeCreature(leaf.filter)) setOf(SynergyAxis.TOKENS, SynergyAxis.CREATURES_ENTER, SynergyAxis.DEATH)
+            else setOf(SynergyAxis.TOKENS)
         is AddCountersEffect -> plusCounters(leaf.counterType)
         is AddDynamicCountersEffect -> plusCounters(leaf.counterType)
+        // "The next creature spell you cast this turn enters with an additional +1/+1 counter" (Savage Summoning).
+        is com.wingedsheep.sdk.scripting.effects.GrantNextSpellRiderEffect ->
+            (leaf.rider as? com.wingedsheep.sdk.scripting.effects.ManaSpellRider.EntersWithCountersWhenSpent)
+                ?.let { plusCounters(it.counterType) } ?: emptySet()
+        // "This turn, each creature you control enters with an additional +1/+1 counter on it"
+        // (Zameck Guildmage, Combine Guildmage): the entry replacement granted for the turn puts a
+        // counter on every creature of ours that follows, as the printed one does.
+        is com.wingedsheep.sdk.scripting.effects.GrantReplacementEffectEffect ->
+            if (CardIntentAnalyzer.countersOwnEnteringCreatures(leaf.replacement)) setOf(SynergyAxis.PLUS_COUNTERS) else emptySet()
         // "Tap any number of untapped Vampires you control; put a +1/+1 counter on each" (Urge to
         // Feed): counters on each permanent of a gathered collection stock the same axis.
         is com.wingedsheep.sdk.scripting.effects.AddCountersToCollectionEffect -> plusCounters(leaf.counterType)
         // "Distribute four +1/+1 counters among any number of target creatures you control" (Verdurous Gearhulk).
         is com.wingedsheep.sdk.scripting.effects.DistributeCountersAmongTargetsEffect -> plusCounters(leaf.counterType)
+        // "Distribute that many +1/+1 counters among any number of creatures you control" (Vastwood Hydra).
+        is com.wingedsheep.sdk.scripting.effects.DistributeCountersAmongFilteredEffect -> plusCounters(leaf.counterType)
         is SurveilEffect -> setOf(SynergyAxis.GRAVEYARD)
         // Explore puts a +1/+1 counter on the explorer for a nonland card, which it may bin like a
         // surveil — both stocks Jadelight Ranger and its kin keep filling.
@@ -557,7 +758,15 @@ object SynergyAxes {
                 leaf.moveType == com.wingedsheep.sdk.scripting.effects.MoveType.Discard ||
                     (leaf.moveType == com.wingedsheep.sdk.scripting.effects.MoveType.Default && destination.zone == Zone.GRAVEYARD)
                 )
-            if (binsOwnCards) setOf(SynergyAxis.GRAVEYARD) else emptySet()
+            // Manifest / manifest dread / cloak: a card put onto our battlefield face down is a 2/2
+            // creature whatever it is — a body that enters and a body to sacrifice, though no token.
+            val manifestsOurBody = leaf.faceDown != null &&
+                destination?.zone == Zone.BATTLEFIELD && destination.player == Player.You
+            when {
+                manifestsOurBody -> setOf(SynergyAxis.CREATURES_ENTER, SynergyAxis.DEATH)
+                binsOwnCards -> setOf(SynergyAxis.GRAVEYARD)
+                else -> emptySet()
+            }
         }
         is GatherCardsEffect -> {
             val source = leaf.source
@@ -581,7 +790,10 @@ object SynergyAxes {
     private fun exilesOpponentsCards(script: CardScript): Boolean =
         script.spellEffect?.let { exilesOpponentsCards(it, script.targetRequirements, triggeredByOpponent = false) } == true ||
             script.triggeredAbilities.any {
-                exilesOpponentsCards(it.effect, it.allTargetRequirements, watchesOpponents(it.trigger))
+                exilesOpponentsCards(
+                    it.effect, it.allTargetRequirements, watchesOpponents(it.trigger),
+                    damagedPlayerIsAnOpponent = combatDamagesAPlayer(it),
+                )
             } ||
             script.activatedAbilities.any { exilesOpponentsCards(it.effect, it.targetRequirements, triggeredByOpponent = false) }
 
@@ -596,6 +808,7 @@ object SynergyAxes {
         requirements: List<TargetRequirement>,
         triggeredByOpponent: Boolean,
         youAreAnOpponent: Boolean = false,
+        damagedPlayerIsAnOpponent: Boolean = false,
     ): Boolean {
         fun isOpponent(player: Player): Boolean = when (player) {
             in CardIntentAnalyzer.OPPONENT_PLAYERS -> true
@@ -603,6 +816,9 @@ object SynergyAxes {
             is Player.ContextPlayer -> requirements.getOrNull(player.index) is TargetOpponent
             is Player.BoundVariable -> requirements.firstOrNull { it.id == player.name } is TargetOpponent
             Player.ControllerOfTriggeringEntity -> triggeredByOpponent
+            // "Whenever this creature deals combat damage to a player, that player …" (Shimian
+            // Specter): combat damage only ever reaches the defending player, an opponent.
+            Player.TriggeringPlayer -> damagedPlayerIsAnOpponent
             else -> false
         }
         val leaves = CardIntentAnalyzer.gateInteriorLeaves(effect)
@@ -619,6 +835,8 @@ object SynergyAxes {
                     is CardSource.TopOfLibrary -> source.player
                     is CardSource.FromZone -> source.player.takeIf { source.zone != Zone.EXILE }
                     is CardSource.ControlledPermanents -> source.player
+                    // "Search that player's graveyard, hand, and library for … and exile them".
+                    is CardSource.FromMultipleZones -> source.player.takeIf { Zone.EXILE !in source.zones }
                     else -> null
                 }
                 if (player != null && isOpponent(player)) theirs += leaf.storeAs
@@ -633,6 +851,16 @@ object SynergyAxes {
             leaf is MoveCollectionEffect && leaf.from in theirs &&
                 (leaf.destination as? CardDestination.ToZone)?.zone == Zone.EXILE
         }
+    }
+
+    /**
+     * "Whenever this creature deals combat damage to a player": the damaged (triggering) player is
+     * the one it attacked, an opponent. A trigger watching any creature's combat damage could name you.
+     */
+    private fun combatDamagesAPlayer(ability: TriggeredAbility): Boolean {
+        val pattern = ability.trigger
+        return ability.binding == TriggerBinding.SELF && pattern is EventPattern.DealsDamageEvent &&
+            pattern.damageType == DamageType.Combat && pattern.recipient == Recipient.AnyPlayer
     }
 
     /** "Whenever a land an opponent controls enters": the triggering object is always an opponent's. */
@@ -660,9 +888,14 @@ object SynergyAxes {
         return names
     }
 
+    // Doubling the counters on a permanent — every kind (Vorel of the Hull Clade; Zimone, Paradox
+    // Sculptor over each of its targets) or the +1/+1 kind (Biogenic Upgrade) — cashes them in the
+    // same way: with none placed, there is nothing to double.
     private fun carriesCounters(effect: Effect): Boolean = EffectWalker.leaves(effect).any {
-        it is MoveAllCountersEffect || it is MoveAllLastKnownCountersEffect || it is MoveCountersEffect ||
-            it is MoveChosenCountersToTargetEffect || it is MoveCountersEachKindMissingEffect
+        (it is ForEachEffect && carriesCounters(it.body)) ||
+            it is MoveAllCountersEffect || it is MoveAllLastKnownCountersEffect || it is MoveCountersEffect ||
+            it is MoveChosenCountersToTargetEffect || it is MoveCountersEachKindMissingEffect ||
+            (it is DoubleCountersEffect && (it.counterType == null || it.counterType == CounterType.PLUS_ONE_PLUS_ONE))
     }
 
     /**
@@ -675,6 +908,15 @@ object SynergyAxes {
         if (leaves.any {
                 (it is CopyNextSpellCastEffect && rewardsSpells(it.spellFilter)) ||
                     (it is CopyEachSpellCastEffect && rewardsSpells(it.spellFilter))
+            }
+        ) return true
+        // "When you next cast an instant or sorcery spell this turn, it gains rebound" (Narset
+        // Transcendent's −2): the spell is cast a second time from exile, a copier's second helping.
+        if (leaves.any { leaf ->
+                leaf is CreateDelayedTriggerEffect &&
+                    (leaf.trigger?.event as? EventPattern.SpellCastEvent)
+                        ?.let { it.player == Player.You && rewardsSpells(it.spellFilter) } == true &&
+                    EffectWalker.leaves(leaf.effect).any { it is GrantKeywordToSpellEffect && it.keyword == Keyword.REBOUND.name }
             }
         ) return true
         val copiesTarget = leaves.any {
@@ -698,6 +940,34 @@ object SynergyAxes {
         else -> false
     }
 
+    /** A filter over our own permanents that carry a +1/+1 counter. */
+    private fun ownPlusCounterCarrier(filter: GameObjectFilter?): Boolean =
+        filter != null && filter.controllerPredicate == ControllerPredicate.ControlledByYou &&
+            filter.statePredicates.any {
+                it is StatePredicate.HasCounter && it.counterType == CounterType.PLUS_ONE_PLUS_ONE
+            }
+
+    /** A trigger whose watched object must be our permanent carrying a +1/+1 counter. */
+    private fun watchesOwnPlusCounterCarrier(pattern: EventPattern): Boolean = when (pattern) {
+        is EventPattern.AnyOf -> pattern.events.any(::watchesOwnPlusCounterCarrier)
+        is EventPattern.DealsDamageEvent -> ownPlusCounterCarrier(pattern.sourceFilter)
+        is EventPattern.ZoneChangeEvent -> ownPlusCounterCarrier(pattern.filter)
+        else -> false
+    }
+
+    /** A spell target that must be our permanent carrying a +1/+1 counter. */
+    private fun targetsOwnPlusCounterCarrier(requirement: TargetRequirement): Boolean =
+        (requirement as? TargetObject)?.let { ownPlusCounterCarrier(it.filter.baseFilter) } ?: false
+
+    /** An as-enters counter count over our own permanents carrying +1/+1 counters. */
+    private fun countsOwnPlusCounters(effect: ReplacementEffect): Boolean {
+        val count = (effect as? EntersWithDynamicCounters)?.count as? DynamicAmount.Count ?: return false
+        return count.player == Player.You && count.zone == Zone.BATTLEFIELD &&
+            count.filter.statePredicates.any {
+                it is StatePredicate.HasCounter && it.counterType == CounterType.PLUS_ONE_PLUS_ONE
+            }
+    }
+
     private fun plusCounters(type: CounterType): Set<SynergyAxis> =
         if (type == CounterType.PLUS_ONE_PLUS_ONE) setOf(SynergyAxis.PLUS_COUNTERS) else emptySet()
 
@@ -710,7 +980,8 @@ object SynergyAxes {
     }
 
     private fun sacrifices(cost: AbilityCost, creatureSource: Boolean): Boolean = when (cost) {
-        is AbilityCost.Atom -> cost.atom is CostAtom.Sacrifice
+        // A land-only sacrifice (Hammer of Purphoros) feeds no death trigger.
+        is AbilityCost.Atom -> CardAsks.sacrificesCreatures(cost.atom)
         is AbilityCost.Composite -> cost.costs.any { sacrifices(it, creatureSource) }
         AbilityCost.SacrificeSelf -> creatureSource
         else -> false
@@ -738,6 +1009,13 @@ object SynergyAxes {
         else -> false
     }
 
+    /** "Exile a spell you control" as a cost — the stack is the pool ([CostAtom.ExileFrom.zone]). */
+    private fun exilesOwnSpell(cost: AbilityCost): Boolean = when (cost) {
+        is AbilityCost.Atom -> (cost.atom as? CostAtom.ExileFrom)?.zone == Zone.STACK
+        is AbilityCost.Composite -> cost.costs.any(::exilesOwnSpell)
+        else -> false
+    }
+
     private fun processes(cost: AdditionalCost): Boolean = when (cost) {
         is AdditionalCost.Atom -> processes(cost.atom)
         is AdditionalCost.Composite -> cost.steps.any(::processes)
@@ -745,7 +1023,7 @@ object SynergyAxes {
     }
 
     private fun sacrifices(cost: AdditionalCost): Boolean = when (cost) {
-        is AdditionalCost.Atom -> cost.atom is CostAtom.Sacrifice
+        is AdditionalCost.Atom -> CardAsks.sacrificesCreatures(cost.atom)
         is AdditionalCost.Composite -> cost.steps.any(::sacrifices)
         else -> false
     }

@@ -13,6 +13,7 @@ import com.wingedsheep.engine.mechanics.targeting.ControllerShroud
 import com.wingedsheep.engine.mechanics.targeting.DynamicTargetCount
 import com.wingedsheep.engine.mechanics.targeting.HexproofSuppression
 import com.wingedsheep.engine.mechanics.targeting.PlayerTargetRestriction
+import com.wingedsheep.engine.mechanics.targeting.OpponentCardTypeProtection
 import com.wingedsheep.engine.mechanics.targeting.SourceKindProtection
 import com.wingedsheep.engine.mechanics.targeting.StackObjectTargeting
 import com.wingedsheep.engine.mechanics.targeting.UntargetableByRules
@@ -61,7 +62,9 @@ class TargetEnumerationUtils(
         }
         val zoneLocks = UntargetableByRules.zoneLocks(state)
         return if (zoneLocks.isEmpty()) inRange
-        else inRange.filterNot { UntargetableByRules.isZoneLocked(state, it, playerId, zoneLocks, predicateEvaluator) }
+        else inRange.filterNot { UntargetableByRules.isZoneLocked(
+            state, it, playerId, zoneLocks, predicateEvaluator, sourceId, targetingSourceType
+        ) }
     }
 
     private fun findCandidateTargets(
@@ -146,6 +149,7 @@ class TargetEnumerationUtils(
                                 state, entityId, sourceId, playerId, targetingSourceType, predicateEvaluator
                             ) != null
                         ) return@filter false
+                        if (OpponentCardTypeProtection.targetingError(state, entityId, sourceId, playerId) != null) return@filter false
                         predicateEvaluator.matches(state, projected, entityId, permanentFilter, context)
                     }
                 }
@@ -207,6 +211,7 @@ class TargetEnumerationUtils(
                     state, entityId, sourceId, playerId, targetingSourceType, predicateEvaluator
                 ) != null
             ) return@filter false
+            if (OpponentCardTypeProtection.targetingError(state, entityId, sourceId, playerId) != null) return@filter false
             predicateEvaluator.matches(state, projected, entityId, filter.baseFilter, context)
         }
     }
@@ -421,7 +426,7 @@ class TargetEnumerationUtils(
                 emptyList() else validTargets
             TargetInfo(
                 exclusiveGroups = if ((req as? TargetObject)?.ownerDistribution != null)
-                    com.wingedsheep.engine.mechanics.targeting.OwnerTargetDistribution.groups(state, validTargets)
+                    com.wingedsheep.engine.mechanics.targeting.OwnerTargetDistribution.groups(state, req, validTargets)
                     else differentValueGroups,
                 selectionGroups = equalityGroups,
                 index = index,

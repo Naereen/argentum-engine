@@ -41,6 +41,26 @@ class CardIntentAnalyzerTest : ScenarioTestBase() {
     )
 
     init {
+        test("a control Aura steals its host, and moving it steals the new one") {
+            listOf("Control Magic", "Illusory Gains").forEach { name ->
+                withClue(name) { intentOf(name).tags shouldContain IntentTag.REMOVAL }
+            }
+            withClue("Illusory Gains' attach-to-the-newcomer trigger takes the opponent's creature") {
+                val gains = cardRegistry.requireCard("Illusory Gains")
+                val trigger = gains.script.triggeredAbilities.single()
+                CardIntentAnalyzer.analyzeEffect(trigger.effect, source = gains).tags shouldContain IntentTag.REMOVAL
+                withClue("without the control static the same attach is no steal") {
+                    CardIntentAnalyzer.analyzeEffect(trigger.effect).tags shouldNotContain IntentTag.REMOVAL
+                }
+            }
+        }
+
+        test("a toothless 0/2 base Aura neutralizes its host") {
+            listOf("Reduce in Stature", "Illusory Wrappings").forEach { name ->
+                withClue(name) { intentOf(name).tags shouldContain IntentTag.NEUTRALIZE }
+            }
+        }
+
         test("a death shield's rider over opponents' creatures reads as what it does each time") {
             withClue("Kalitas: instead exile that card and create a 2/2 Zombie") {
                 intentOf("Kalitas, Traitor of Ghet").tags shouldContain IntentTag.TOKEN_MAKER
@@ -50,6 +70,28 @@ class CardIntentAnalyzerTest : ScenarioTestBase() {
             }
             withClue("a self-only rider (Ugin's Nexus) is the card's own leave-play consolation, not a payoff") {
                 intentOf("Ugin's Nexus").tags shouldNotContain IntentTag.EXTRA_TURN
+            }
+        }
+
+        test("a self-shuffle whose dig puts the named card back into play reads as a save, not a mill") {
+            withClue("Mirror-Mad Phantasm: owner shuffles it in, reveals until it, puts it onto the battlefield") {
+                val tags = intentOf("Mirror-Mad Phantasm").tags
+                tags shouldContain IntentTag.PROTECTION
+                tags shouldNotContain IntentTag.MILL
+                tags shouldNotContain IntentTag.DRAW
+            }
+        }
+
+        test("keywords borrowed from a pool of cards read as the grants they may become") {
+            withClue("Soulflayer: flying, trample, … and hexproof from its delved creature cards") {
+                val tags = intentOf("Soulflayer").tags
+                tags shouldContain IntentTag.EVASION_GRANT
+                tags shouldContain IntentTag.PROTECTION
+            }
+            withClue("Cairn Wanderer: landwalk is evasion, protection a shield") {
+                val tags = intentOf("Cairn Wanderer").tags
+                tags shouldContain IntentTag.EVASION_GRANT
+                tags shouldContain IntentTag.PROTECTION
             }
         }
 
@@ -96,6 +138,23 @@ class CardIntentAnalyzerTest : ScenarioTestBase() {
             // any type that land produced" doubles every land you tap.
             intentOf("Zendikar Resurgent").tags shouldContain IntentTag.RAMP
             intentOf("Mirari's Wake").tags shouldContain IntentTag.RAMP
+        }
+
+        test("an Aura granting a scry-then-draw or a target-player mill reads as the printed ability") {
+            withClue("Oracle's Insight: \"{T}: Scry 1, then draw a card\" is a draw engine with card selection") {
+                intentOf("Oracle's Insight").tags shouldContain IntentTag.DRAW
+                intentOf("Oracle's Insight").tags shouldContain IntentTag.CARD_SELECTION
+            }
+            withClue("Evanescent Intellect: \"{1}{U}, {T}: Target player mills three cards\" is a mill engine") {
+                intentOf("Evanescent Intellect").tags shouldContain IntentTag.MILL
+            }
+        }
+
+        test("an Aura that adds mana whenever its land is tapped is ramp") {
+            // Verdant Haven / Fertile Ground: "whenever enchanted land is tapped for mana, its
+            // controller adds an additional one mana of any color".
+            intentOf("Verdant Haven").tags shouldContain IntentTag.RAMP
+            intentOf("Fertile Ground").tags shouldContain IntentTag.RAMP
         }
 
         test("a mana rock is ramp, and is worth about a land plus the card it can still cash in") {
@@ -164,6 +223,18 @@ class CardIntentAnalyzerTest : ScenarioTestBase() {
             intent.tags shouldContain IntentTag.COMBAT_TRICK
             withClue("X is unknown until resolution, so it claims no toughness against lethal damage") {
                 intent.pumpToughness shouldBe 0
+            }
+        }
+
+        test("bolster — a +1/+1 counter on our own least-toughness creature — is a lasting pump") {
+            // The pick is made on resolution (gather our creatures → least toughness → choose one →
+            // counter), so no target slot says whose creature grows; the gather of our own does.
+            for (name in listOf("Dromoka Captain", "Sandcrafter Mage", "Echoes of the Kin Tree")) {
+                withClue(name) {
+                    val intent = intentOf(name)
+                    intent.tags shouldContain IntentTag.PUMP
+                    intent.tags shouldNotContain IntentTag.COMBAT_TRICK
+                }
             }
         }
 

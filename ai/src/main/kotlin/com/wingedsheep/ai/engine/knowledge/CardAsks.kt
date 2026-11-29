@@ -33,6 +33,7 @@ import com.wingedsheep.sdk.scripting.SpellCostTarget
 import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.sdk.scripting.TriggerBinding
 import com.wingedsheep.sdk.scripting.costs.CostAtom
+import com.wingedsheep.sdk.scripting.costs.TapCostDirection
 import com.wingedsheep.sdk.scripting.effects.AttachTargetEquipmentToCreatureEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.ForEachEffect
@@ -113,6 +114,9 @@ internal object CardAsks {
                 if (ability.binding == TriggerBinding.SELF) continue
                 triggerFilters(ability.trigger).forEach { (filter, spells) -> add(filter, DeckSynergy.FEEDERS_WANTED, spells) }
             }
+            // "As long as you control a red or white permanent, …" (Battle Brawler, the Runemarks) is
+            // switched on only by the deck's own permanents of that kind, like an intervening "if".
+            script.staticAbilities.flatMap(::conditionsOf).forEach { controlCheck(it)?.let(::addPayers) }
             for (static in script.staticAbilities.flatMap(::unwrap)) {
                 groupFilter(static)?.let { add(it, DeckSynergy.TRIBE_MEMBERS_WANTED, spells = false) }
                 spellFilter(static)?.let { add(it, DeckSynergy.FEEDERS_WANTED, spells = true) }
@@ -135,15 +139,20 @@ internal object CardAsks {
             // Loyal General), "attach target Equipment you control to …" (Halvar, Weapons Vendor): a
             // free equip is fuelled only by the deck's own Equipment. One that attaches what it just
             // stole (Stolen Uniform, Thieving Skydiver) cashes in the opponent's instead.
-            if (EffectWalker.slots(script).any { relocatesOwnEquipment(it.effect) }) {
-                asks.merge(EQUIPMENT, DeckSynergy.FEEDERS_WANTED, ::minOf)
+            // "Attach to it any number of Auras on the battlefield" (Bruna, Light of Alabaster) runs
+            // through the same attach leaf, but its fuel is the deck's Auras.
+            for (slot in EffectWalker.slots(script).filter { relocatesOwnEquipment(it.effect) }) {
+                val fuel = if (CardIntentAnalyzer.attachesOnlyAuras(slot.effect)) AURAS else EQUIPMENT
+                asks.merge(fuel, DeckSynergy.FEEDERS_WANTED, ::minOf)
             }
             // An ability paid for by sacrificing a narrow kind of permanent — Auratog's
             // enchantment, Atog's artifact — is fuelled only by the deck's cards of that kind. A
             // broad sacrifice (a creature, a land) is a sac outlet, which [SynergyAxes] reads, and
             // must not mark the whole card as fed by any deck.
+            // So is one paid for by tapping a narrow kind — Clock of Omens' "tap two untapped
+            // artifacts you control": the deck's own artifacts are what keep it running.
             for (ability in script.activatedAbilities) {
-                sacrificeFilters(ability.cost).forEach { filter ->
+                (sacrificeFilters(ability.cost) + tapFilters(ability.cost)).forEach { filter ->
                     if (!opponents(filter) && !namesCreatureType(filter) && !namesTokenType(filter) &&
                         PrintedFilter.isNarrow(filter, false) == true
                     ) {
@@ -190,6 +199,23 @@ internal object CardAsks {
             else -> null
         }
     }
+
+    /**
+     * Whether a sacrifice cost over [filter] can only take permanents that aren't creatures —
+     * "Sacrifice a land" (Hammer of Purphoros), "sacrifice a noncreature artifact". Such a cost is
+     * no outlet for a death deck: what it eats doesn't die. (A land creature such as Dryad Arbor
+     * is the rare exception; a static reading takes the printed filter at its word.)
+     */
+    internal fun sacrificesOnlyNoncreatures(filter: GameObjectFilter): Boolean {
+        if (filter.anyOf.isNotEmpty()) return false
+        val predicates = filter.cardPredicates
+        return CardPredicate.IsCreature !in predicates &&
+            (CardPredicate.IsNoncreature in predicates || CardPredicate.IsLand in predicates)
+    }
+
+    /** Whether [atom] sacrifices something that can be a creature — a cost a death deck can feed. */
+    internal fun sacrificesCreatures(atom: CostAtom): Boolean =
+        atom is CostAtom.Sacrifice && !sacrificesOnlyNoncreatures(atom.filter)
 
     /** The permanents you tap to pay for a spell with [keyword]: improvise's artifacts. */
     private fun payersOf(keyword: Keyword): GameObjectFilter? =
@@ -271,6 +297,14 @@ internal object CardAsks {
         is EventPattern.PermanentsEnteredEvent -> listOf(pattern.filter to false)
         is EventPattern.CreaturesYouControlDiedEvent -> listOf(pattern.filter to false)
         is EventPattern.AttackEvent -> listOf(pattern.filter to false)
+        // "Whenever you activate an ability of an artifact" (Kurkesh, Onakke Ancient): fired only by
+        // the deck's own permanents of that kind.
+        is EventPattern.AbilityActivatedEvent -> listOf(pattern.sourceFilter.takeIf { pattern.player == Player.You } to false)
+        // "Whenever an Aura becomes attached to this creature" (Brood Keeper, Bramble Elemental):
+        // fed by the deck's own Auras. One that only an opponent's attachment fires isn't an ask.
+        is EventPattern.BecomesAttachedEvent -> listOf(
+            pattern.attachmentFilter.takeIf { pattern.attachmentController == Player.You || pattern.attachmentController == Player.Any } to false,
+        )
         else -> emptyList()
     }
 
@@ -298,10 +332,26 @@ internal object CardAsks {
         else -> emptyList()
     }
 
+    /** The permanents an activation cost taps (Clock of Omens' "tap two untapped artifacts you control"). */
+    private fun tapFilters(cost: AbilityCost): List<GameObjectFilter> = when (cost) {
+        is AbilityCost.Atom -> listOfNotNull(
+            (cost.atom as? CostAtom.TapPermanents)?.takeIf { it.direction == TapCostDirection.TAP }?.filter,
+        )
+        is AbilityCost.Composite -> cost.costs.flatMap(::tapFilters)
+        else -> emptyList()
+    }
+
     private fun unwrap(ability: StaticAbility): List<StaticAbility> = when (ability) {
         is ConditionalStaticAbility -> unwrap(ability.ability)
         is CompositeStaticAbility -> ability.abilities.flatMap(::unwrap)
         else -> listOf(ability)
+    }
+
+    /** The conditions gating [ability], outermost first, through nested and composite statics. */
+    private fun conditionsOf(ability: StaticAbility): List<Condition> = when (ability) {
+        is ConditionalStaticAbility -> listOf(ability.condition) + conditionsOf(ability.ability)
+        is CompositeStaticAbility -> ability.abilities.flatMap(::conditionsOf)
+        else -> emptyList()
     }
 
     /** The group a static helps, when it helps a group on the battlefield rather than one creature. */
@@ -322,8 +372,11 @@ internal object CardAsks {
 
     /** The spells a static makes cheaper or faster for you. */
     private fun spellFilter(ability: StaticAbility): GameObjectFilter? = when (ability) {
+        // A discount scoped to one alternative cost ("dash costs you pay cost {2} less",
+        // Warbringer) cheapens only the spells that have that cost, so it asks for those.
         is ModifySpellCost -> (ability.target as? SpellCostTarget.YouCast)?.filter
             ?.takeIf { reduces(ability.modification) }
+            ?.let { filter -> ability.castUsing?.let(filter::withKeyword) ?: filter }
         is GrantFlashToSpellType -> ability.filter
         // Improvise granted asks for the artifacts that pay ([payersOf]), not for the spells.
         is GrantKeywordToOwnSpells -> ability.spellFilter.takeIf { payersOf(ability.keyword) == null }

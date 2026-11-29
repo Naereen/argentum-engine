@@ -323,7 +323,11 @@ class TriggerDetector(
                         // mana spent to cast her"): a blink in response returns a new object with
                         // no cast record, and this trigger belongs to the cast one.
                         val paid = ctx.copy(
-                            selfCastManaSpent = com.wingedsheep.engine.handlers.ManaSpentReader.snapshot(state, pending.sourceId)
+                            selfCastManaSpent = com.wingedsheep.engine.handlers.ManaSpentReader.snapshot(state, pending.sourceId),
+                            selfCastTimeValues = source.get<CastChoicesComponent>()?.castTimeValues?.takeIf { it.isNotEmpty() },
+                            // "When this Aura enters attached to a creature, … that creature": the
+                            // host it entered on, not whatever it is attached to by resolution.
+                            enteredAttachedToEntityId = source.get<AttachedToComponent>()?.targetId,
                         )
                         val definitionId = source.get<CardComponent>()?.cardDefinitionId ?: return@let paid
                         val chosen = source.get<CastChoicesComponent>()?.chosen.orEmpty()
@@ -1463,8 +1467,36 @@ class TriggerDetector(
             return pattern.events.firstNotNullOfOrNull { matchedDelayedAtom(spec.copy(event = it), event, delayed, state) }
         }
         return pattern.takeIf {
-            matchesEventForWatchedEntity(spec, event, delayed.watchedEntityId, delayed.watchedRecipientId, delayed.id, delayed.sourceId, delayed.controllerId, state, delayed.watchedObject)
+            matchesEventForWatchedEntity(spec, event, delayed.watchedEntityId, delayed.watchedRecipientId, delayed.id, delayed.sourceId, delayed.controllerId, state, delayed.watchedObject, delayed.watchedRecipientObject)
         }
+    }
+
+    /**
+     * Whether [entityId] is still the object [watched] names. An object no longer on the battlefield
+     * (the damage that killed it) is still judged the same; one back on the battlefield is a new
+     * object (CR 400.7). No recorded identity always matches.
+     */
+    private fun isWatchedObject(
+        entityId: EntityId,
+        watched: com.wingedsheep.engine.state.ObjectRef?,
+        state: GameState,
+    ): Boolean = watched == null || entityId !in state.getBattlefield() || state.objectRef(entityId) == watched
+
+    /**
+     * Whether [event] is a cast the watched entity of a spell-cast delayed trigger scopes in: a
+     * watched player is the caster; a watched card is the spell itself, still the object that card
+     * became by its next zone change when [watched] recorded its identity.
+     */
+    private fun isWatchedCast(
+        event: EngineGameEvent,
+        watchedEntityId: EntityId,
+        watched: com.wingedsheep.engine.state.ObjectRef?,
+        state: GameState,
+    ): Boolean {
+        val cast = event as? SpellCastEvent ?: return false
+        if (watchedEntityId in state.turnOrder) return cast.casterId == watchedEntityId
+        return cast.spellEntityId == watchedEntityId &&
+            (watched == null || state.successorZone(watched)?.zoneType == Zone.STACK)
     }
 
     private fun matchesEventForWatchedEntity(
@@ -1476,7 +1508,8 @@ class TriggerDetector(
         sourceId: EntityId,
         controllerId: EntityId,
         state: GameState,
-        watchedObject: com.wingedsheep.engine.state.ObjectRef? = null
+        watchedObject: com.wingedsheep.engine.state.ObjectRef? = null,
+        watchedRecipientObject: com.wingedsheep.engine.state.ObjectRef? = null
     ): Boolean {
         val specEvent = spec.event
         return when (specEvent) {
@@ -1495,13 +1528,16 @@ class TriggerDetector(
             // Rediscover the Way chapter III) are filter-scoped: delegate to the canonical
             // spell-cast matcher so the spell filter and casting-player predicate are honored.
             // A watched entity on a cast trigger is the one player it watches — "that player gets
-            // two rad counters whenever they cast a spell" (Nuka-Nuke Launcher).
+            // two rad counters whenever they cast a spell" (Nuka-Nuke Launcher) — or the one card
+            // it watches: "when you cast that card this turn" (Havengul Lich) fires only for the
+            // spell that card became by its very next zone change (CR 400.7), so the same card
+            // cast again after another move is a new object and doesn't match.
             // "When you cast a spell with the chosen name for the first time this turn" (Medomai's
             // Prophecy III) is the ordinal form: the canonical matcher counts the caster's matching
             // casts this turn, including any made before the delayed trigger existed.
             is com.wingedsheep.sdk.scripting.EventPattern.SpellCastEvent,
             is com.wingedsheep.sdk.scripting.EventPattern.NthSpellCastEvent ->
-                (watchedEntityId == null || (event as? SpellCastEvent)?.casterId == watchedEntityId) &&
+                (watchedEntityId == null || isWatchedCast(event, watchedEntityId, watchedObject, state)) &&
                     matcher.matchesTrigger(specEvent, spec.binding, event, sourceId, controllerId, state)
             is com.wingedsheep.sdk.scripting.EventPattern.SpellCopiedEvent ->
                 matcher.matchesTrigger(specEvent, spec.binding, event, sourceId, controllerId, state)
@@ -1518,6 +1554,10 @@ class TriggerDetector(
                 // Recipient-scoped ("…to *that player* this turn"): the damaged entity must be
                 // the baked recipient. The spec's recipient filter still applies on top.
                 if (watchedRecipientId != null && event.targetId != watchedRecipientId) return false
+                // Only the recipient object the trigger was created for (CR 400.7): the same card
+                // back on the battlefield is a new object. One already gone (killed by this
+                // damage) stays it.
+                if (watchedRecipientId != null && !isWatchedObject(watchedRecipientId, watchedRecipientObject, state)) return false
                 matcher.matchesDealsDamageTrigger(specEvent, event, state, controllerId, sourceId)
             }
             // "Until end of turn, whenever a creature an opponent controls is dealt damage, destroy
@@ -1529,10 +1569,10 @@ class TriggerDetector(
             is com.wingedsheep.sdk.scripting.EventPattern.DamageReceivedEvent -> {
                 if (event !is com.wingedsheep.engine.core.DamageDealtEvent || specEvent.source != null) return false
                 if (watchedEntityId != null) {
+                    if (!matcher.matchesDamageType(specEvent.damageType, event)) return false
                     // Only the object the trigger was created for (CR 400.7): the same card back on
                     // the battlefield is a new object. One already gone (killed by this damage) stays it.
-                    event.targetId == watchedEntityId && (watchedObject == null ||
-                        watchedEntityId !in state.getBattlefield() || state.objectRef(watchedEntityId) == watchedObject)
+                    event.targetId == watchedEntityId && isWatchedObject(watchedEntityId, watchedObject, state)
                 } else matcher.matchesTrigger(specEvent, spec.binding, event, sourceId, controllerId, state)
             }
             // "When damage is prevented this way": fires only for this delayed trigger's own
@@ -2449,7 +2489,7 @@ class TriggerDetector(
 
         // Handle "whenever a [subtype] deals combat damage to a player" triggers (e.g., Cabal Slaver)
         if (event is DamageDealtEvent && event.sourceId != null && event.isCombatDamage && event.targetId in state.turnOrder) {
-            damageDetector.detectSubtypeDamageToPlayerTriggers(state, event, triggers, projected, index)
+            damageDetector.detectSubtypeDamageToPlayerTriggers(state, event, triggers, index)
         }
 
         // Handle all ATTACHED-bound triggers on auras/equipment (e.g., Frozen Solid, One with Nature,
@@ -2713,6 +2753,27 @@ class TriggerDetector(
             val ability = global.ability
             // Use a dummy sourceId for matchesTrigger (global abilities aren't attached to entities)
             if (matcher.matchesTrigger(ability.trigger, ability.binding, event, global.sourceId, global.controllerId, state)) {
+                // "Whenever a creature attacks you" on an emblem (Garruk, Apex Predator) fans out per
+                // matching attacker exactly as the battlefield and graveyard scans do (CR 603.2c),
+                // binding each attacker as the triggering entity; the bare matcher only checks that
+                // someone matching attacked.
+                val atom = matcher.matchedAtom(ability.trigger, ability.binding, event, global.sourceId, global.controllerId, state)
+                if (atom is EventPattern.AttackEvent && event is AttackersDeclaredEvent &&
+                    (ability.binding == TriggerBinding.ANY || ability.binding == TriggerBinding.OTHER)
+                ) {
+                    for (attackerId in matcher.matchingAttackers(atom, ability.binding, event, global.sourceId, global.controllerId, state)) {
+                        triggers.add(
+                            PendingTrigger(
+                                ability = ability,
+                                sourceId = global.sourceId,
+                                sourceName = global.sourceName,
+                                controllerId = global.controllerId,
+                                triggerContext = TriggerContext(triggeringEntityId = attackerId)
+                            )
+                        )
+                    }
+                    continue
+                }
                 triggers.add(
                     PendingTrigger(
                         ability = ability,
@@ -5060,6 +5121,10 @@ class TriggerDetector(
         if (doublers.isEmpty()) return
 
         val duplicates = mutableListOf<PendingTrigger>()
+        // "A triggered ability of a permanent you control": an emblem's (or a graveyard card's)
+        // attack trigger isn't a permanent's, so the doubler leaves it alone (Garruk, Apex
+        // Predator's emblem under Isshin).
+        val battlefield = state.getBattlefield().toSet()
 
         for (attackEvent in attackEvents) {
             for (doubler in doublers) {
@@ -5075,6 +5140,7 @@ class TriggerDetector(
 
                 for (trigger in triggers) {
                     if (trigger.controllerId != doubler.controllerId) continue
+                    if (trigger.sourceId !in battlefield) continue
 
                     // Only attack-caused triggers: "whenever a creature attacks" / "whenever you attack".
                     val triggerEvent = trigger.ability.trigger

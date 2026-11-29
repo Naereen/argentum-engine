@@ -2071,7 +2071,10 @@
                                 "type": "MoveToZone",
                                 "target": "Self",
                                 "destination": "Library",
-                                "positionFromTop": 2
+                                "positionFromTop": {
+                                    "type": "Fixed",
+                                    "amount": 2
+                                }
                             }
                         ]
                     },
@@ -18912,7 +18915,7 @@
                             "type": "BoundVariable",
                             "name": "t0"
                         },
-                        "sourceFromAnyZone": true
+                        "sourceRead": "ANY_ZONE"
                     },
                     "targetRequirement": {
                         "type": "TargetOther",

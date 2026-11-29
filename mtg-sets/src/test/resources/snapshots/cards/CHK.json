@@ -3708,12 +3708,7 @@
                 "id": "Forbidden Orchard:2",
                 "trigger": {
                     "type": "PermanentTappedForMana",
-                    "player": "You",
-                    "permanentFilter": {
-                        "cardPredicates": [
-                            "IsLand"
-                        ]
-                    }
+                    "player": "You"
                 },
                 "effect": {
                     "type": "CreateToken",
@@ -17212,7 +17207,13 @@
                 "powerBonus": 2,
                 "toughnessBonus": 2
             },
-            "MustAttack"
+            {
+                "type": "MustAttack",
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "AttachedTo"
+                }
+            }
         ],
         "auraTarget": {
             "type": "TargetObject",

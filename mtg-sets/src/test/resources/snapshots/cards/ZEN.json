@@ -826,6 +826,42 @@
     ]
 }
 
+// Brave the Elements
+{
+    "name": "Brave the Elements",
+    "manaCost": "{W}",
+    "typeLine": "Instant",
+    "oracleText": "Choose a color. White creatures you control gain protection from the chosen color until end of turn.",
+    "script": {
+        "spellEffect": {
+            "type": "ChooseColorThen",
+            "then": {
+                "type": "ForEach",
+                "space": {
+                    "type": "IterationSpace.Group",
+                    "filter": {
+                        "baseFilter": "creature white ctrl:you"
+                    }
+                },
+                "body": {
+                    "type": "GrantProtectionFromChosenColor",
+                    "target": "IterationEntity"
+                }
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "4",
+        "rarity": "UNCOMMON",
+        "artist": "Goran Josic",
+        "flavorText": "\"Trust me, your lost fingers and toes are nothing compared to the lost treasures of Sejiri.\"\n—Zahr Gada, Halimar expedition leader",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/1/c14c492d-3fd7-4b2a-910e-bfcb33752eba.jpg?1783942176"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Burst Lightning
 {
     "name": "Burst Lightning",
@@ -3331,6 +3367,83 @@
     ]
 }
 
+// Mark of Mutiny
+{
+    "name": "Mark of Mutiny",
+    "manaCost": "{2}{R}",
+    "typeLine": "Sorcery",
+    "oracleText": "Gain control of target creature until end of turn. Put a +1/+1 counter on it and untap it. That creature gains haste until end of turn. (It can attack and {T} this turn.)",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GainControl",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "duration": "EndOfTurn"
+                },
+                {
+                    "type": "AddCounters",
+                    "counterType": "PLUS_ONE_PLUS_ONE",
+                    "count": 1,
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                {
+                    "type": "TapUntap",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "tap": false
+                },
+                {
+                    "type": "GrantKeyword",
+                    "keyword": "HASTE",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                }
+            ]
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "137",
+        "rarity": "UNCOMMON",
+        "artist": "Mike Bierek",
+        "flavorText": "The flame of anger is hard to douse once lit.",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/8/58a0a019-239d-428e-85a2-e19cae8f4b58.jpg?1783942142",
+        "rulings": [
+            {
+                "date": "2017-11-17",
+                "text": "Mark of Mutiny can target any creature, even one that you already control or that is already untapped."
+            },
+            {
+                "date": "2017-11-17",
+                "text": "The +1/+1 counter remains on the creature after the control-changing effect ends."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Marsh Flats
 {
     "name": "Marsh Flats",
@@ -4135,6 +4248,37 @@
     },
     "colorIdentityOverride": [
         "GREEN"
+    ]
+}
+
+// Paralyzing Grasp
+{
+    "name": "Paralyzing Grasp",
+    "manaCost": "{2}{U}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature doesn't untap during its controller's untap step.",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantKeyword",
+                "keyword": "DOESNT_UNTAP"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "58",
+        "artist": "Izzy",
+        "flavorText": "The Halimar Sea Caves are both the breeding ground of giant squids and the dumping ground of hardened criminals.",
+        "imageUri": "https://cards.scryfall.io/normal/front/4/a/4af35801-9280-4ec1-9399-e34501919a8f.jpg?1783942162"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
     ]
 }
 

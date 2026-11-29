@@ -594,6 +594,42 @@
     ]
 }
 
+// Mana Leak
+{
+    "name": "Mana Leak",
+    "manaCost": "{1}{U}",
+    "typeLine": "Instant",
+    "oracleText": "Counter target spell unless its controller pays {3}.",
+    "script": {
+        "spellEffect": {
+            "type": "Counter",
+            "condition": {
+                "type": "CounterCondition.UnlessPaysMana",
+                "cost": "{3}"
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": {},
+                    "zone": "Stack"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "36",
+        "artist": "Christopher Rush",
+        "flavorText": "\"The fatal flaw in every plan is the assumption that you know more than your enemy.\"\n—Volrath",
+        "imageUri": "https://cards.scryfall.io/normal/front/a/b/abcaf16d-aa02-43e2-aa38-bb1835d47a05.jpg"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Megrim
 {
     "name": "Megrim",
@@ -1331,6 +1367,55 @@
     },
     "colorIdentityOverride": [
         "GREEN"
+    ]
+}
+
+// Wall of Essence
+{
+    "name": "Wall of Essence",
+    "manaCost": "{1}{W}",
+    "typeLine": "Creature — Wall",
+    "oracleText": "Defender (This creature can't attack.)\nWhenever this creature is dealt combat damage, you gain that much life.",
+    "creatureStats": {
+        "power": 0,
+        "toughness": 4
+    },
+    "keywords": [
+        "DEFENDER"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Wall of Essence:1",
+                "trigger": {
+                    "type": "DamageReceivedEvent",
+                    "damageType": "DamageCombat"
+                },
+                "effect": {
+                    "type": "GainLife",
+                    "amount": {
+                        "type": "ContextProperty",
+                        "key": "TRIGGER_DAMAGE_AMOUNT"
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "22",
+        "rarity": "UNCOMMON",
+        "artist": "Adam Rex",
+        "flavorText": "The ceiling and the floor fell in love, but only the wall knew.\n—Dal saying",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/f/2f237426-a657-4234-9f79-0a06558eeb39.jpg",
+        "rulings": [
+            {
+                "date": "2014-07-18",
+                "text": "Wall of Essence's triggered ability will trigger even if it's dealt lethal damage. For example, if it's dealt 7 combat damage, its ability will trigger and you'll gain 7 life."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "WHITE"
     ]
 }
 

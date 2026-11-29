@@ -37,6 +37,7 @@ import com.wingedsheep.engine.state.components.battlefield.TimestampComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.engine.state.components.identity.EmblemActivatedAbilityComponent
+import com.wingedsheep.engine.state.components.identity.EmblemStaticAbilityComponent
 import com.wingedsheep.engine.state.components.identity.FaceDownComponent
 import com.wingedsheep.engine.state.components.player.CantCastSpellsComponent
 import com.wingedsheep.engine.state.components.player.bindingCastBans
@@ -100,14 +101,10 @@ class CastPermissionUtils(
      * Whether [playerId] has already cast as many spells this turn as an *unfiltered*
      * [RestrictSpellsCastPerTurn] permanent allows — the blanket lock that blocks every spell.
      * Filtered caps (Phyrexian Censor's "non-Phyrexian") depend on which spell is being cast and
-     * live in [hasReachedFilteredSpellCastLimit]. Two scopes are folded:
-     *
-     *  - **controller-scoped** ([RestrictSpellsCastPerTurn.eachPlayer] = false) — only counts
-     *    permanents [playerId] themselves controls (Yawgmoth's Agenda: "You can't cast more than
-     *    one spell each turn.").
-     *  - **global** ([RestrictSpellsCastPerTurn.eachPlayer] = true) — counts any such permanent
-     *    anywhere on the battlefield, binding every player (High Noon: "Each player can't cast
-     *    more than one spell each turn.").
+     * live in [hasReachedFilteredSpellCastLimit]. Which caps bind [playerId] is the
+     * [RestrictSpellsCastPerTurn.affected] who-axis, read relative to each source's controller
+     * (Yawgmoth's Agenda binds only its controller, High Noon every player, Curse of Exhaustion
+     * the enchanted player).
      *
      * When several such permanents apply, the most restrictive (smallest
      * [RestrictSpellsCastPerTurn.maxPerTurn]) applies. Returns false when no permanent restricts
@@ -139,15 +136,21 @@ class CastPermissionUtils(
     }
 
     /**
-     * Every [RestrictSpellsCastPerTurn] binding [playerId]: the controller-scoped ones on permanents
-     * they control plus the global ([RestrictSpellsCastPerTurn.eachPlayer]) ones anywhere.
+     * Every [RestrictSpellsCastPerTurn] binding [playerId]: those whose
+     * [RestrictSpellsCastPerTurn.affected] group, read relative to the source's (projected)
+     * controller, includes [playerId].
      */
     private fun spellCastCapsBinding(state: GameState, playerId: EntityId): List<RestrictSpellsCastPerTurn> {
-        val controlled = state.getBattlefield(playerId).toSet()
+        val projected = state.projectedState
         return state.getBattlefield().flatMap { entityId ->
-            val cardDef = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: return@flatMap emptyList()
-            cardDef.liveStaticAbilities(state, entityId).filterIsInstance<RestrictSpellsCastPerTurn>()
-                .filter { it.eachPlayer || entityId in controlled }
+            val container = state.getEntity(entityId) ?: return@flatMap emptyList()
+            val cardDef = container.faceUpCardDefinition(cardRegistry) ?: return@flatMap emptyList()
+            val caps = cardDef.liveStaticAbilities(state, entityId).filterIsInstance<RestrictSpellsCastPerTurn>()
+            if (caps.isEmpty()) return@flatMap emptyList()
+            val controller = projected.getController(entityId)
+                ?: container.get<ControllerComponent>()?.playerId
+                ?: return@flatMap emptyList()
+            caps.filter { affectedPlayerMatches(it.affected, controller, playerId, state, entityId) }
         }
     }
 
@@ -377,7 +380,7 @@ class CastPermissionUtils(
                 .any { it.second.spellFilter == GameObjectFilter.Any }
 
     /**
-     * Cheap guard: does any battlefield permanent carry a per-spell cast restriction
+     * Cheap guard: does any battlefield permanent (or emblem) carry a per-spell cast restriction
      * ([CantCastSpellsSharingColorWithLastCast], [PlayersCantCastSpells], a filtered
      * [RestrictSpellsCastPerTurn])? Lets enumeration skip
      * the per-card [spellSpecificallyRestricted] scan entirely in the common case where none is in
@@ -390,11 +393,15 @@ class CastPermissionUtils(
                 it is CantCastSpellsSharingColorWithLastCast || it is PlayersCantCastSpells ||
                     (it is RestrictSpellsCastPerTurn && it.spellFilter != GameObjectFilter.Any)
             } == true
+        } || state.emblemStaticHolders.any { emblemId ->
+            state.getEntity(emblemId)?.get<EmblemStaticAbilityComponent>()
+                ?.abilities?.any { it is PlayersCantCastSpells } == true
         }
 
     /**
      * The [PlayersCantCastSpells] statics that apply to [castingPlayerId] casting [spellCardId],
-     * paired with the permanent granting each — every battlefield permanent's ability whose
+     * paired with the permanent (or emblem) granting each — every battlefield permanent's or
+     * emblem's ability whose
      * [affected][PlayersCantCastSpells.affected] group (relative to the granter's controller)
      * includes the caster, whose [condition][PlayersCantCastSpells.condition] holds in the
      * controller's context (the caster's, with [conditionFromCaster][PlayersCantCastSpells.conditionFromCaster]),
@@ -410,6 +417,28 @@ class CastPermissionUtils(
     ): List<Pair<EntityId, PlayersCantCastSpells>> {
         val projected = state.projectedState
         var applicable: MutableList<Pair<EntityId, PlayersCantCastSpells>>? = null
+        fun consider(sourceId: EntityId, sa: PlayersCantCastSpells, controller: EntityId) {
+            if (!affectedPlayerMatches(sa.affected, controller, castingPlayerId, state, sourceId)) return
+            // The "where" axis (Soulless Jailer's "from graveyards or exile"): the card is read
+            // in the zone it is being cast from — this check runs before it moves to the stack.
+            val fromZones = sa.fromZones
+            if (fromZones != null) {
+                val castFrom = state.zones.entries.firstOrNull { spellCardId in it.value }?.key?.zoneType
+                if (castFrom !in fromZones) return
+            }
+            val condition = sa.condition
+            if (condition != null) {
+                // A caster-relative gate (Dosan's "during their own turns") reads the
+                // condition from the restricted player's seat, not the granter's.
+                val ctx = EffectContext(
+                    sourceId = sourceId,
+                    controllerId = if (sa.conditionFromCaster) castingPlayerId else controller,
+                )
+                if (!conditionEvaluator.evaluate(state, condition, ctx)) return
+            }
+            (applicable ?: mutableListOf<Pair<EntityId, PlayersCantCastSpells>>().also { applicable = it })
+                .add(sourceId to sa)
+        }
         for (permanentId in state.getBattlefield()) {
             val container = state.getEntity(permanentId) ?: continue
             if (container.has<FaceDownComponent>()) continue
@@ -420,26 +449,19 @@ class CastPermissionUtils(
                 val controller = projected.getController(permanentId)
                     ?: container.get<ControllerComponent>()?.playerId
                     ?: continue
-                if (!affectedPlayerMatches(sa.affected, controller, castingPlayerId, state, permanentId)) continue
-                // The "where" axis (Soulless Jailer's "from graveyards or exile"): the card is read
-                // in the zone it is being cast from — this check runs before it moves to the stack.
-                val fromZones = sa.fromZones
-                if (fromZones != null) {
-                    val castFrom = state.zones.entries.firstOrNull { spellCardId in it.value }?.key?.zoneType
-                    if (castFrom !in fromZones) continue
-                }
-                val condition = sa.condition
-                if (condition != null) {
-                    // A caster-relative gate (Dosan's "during their own turns") reads the
-                    // condition from the restricted player's seat, not the granter's.
-                    val ctx = EffectContext(
-                        sourceId = permanentId,
-                        controllerId = if (sa.conditionFromCaster) castingPlayerId else controller,
-                    )
-                    if (!conditionEvaluator.evaluate(state, condition, ctx)) continue
-                }
-                (applicable ?: mutableListOf<Pair<EntityId, PlayersCantCastSpells>>().also { applicable = it })
-                    .add(permanentId to sa)
+                consider(permanentId, sa, controller)
+            }
+        }
+        // An emblem's own static (Narset Transcendent's "Your opponents can't cast noncreature
+        // spells") reads exactly like one printed on a permanent its controller controls (CR 114.4:
+        // emblem abilities function in the command zone). Emblems sit in no zone, so the
+        // battlefield walk above never reaches them.
+        for (emblemId in state.emblemStaticHolders) {
+            val container = state.getEntity(emblemId) ?: continue
+            val statics = container.get<EmblemStaticAbilityComponent>() ?: continue
+            val controller = container.get<ControllerComponent>()?.playerId ?: continue
+            for (sa in statics.abilities) {
+                if (sa is PlayersCantCastSpells) consider(emblemId, sa, controller)
             }
         }
         return applicable ?: emptyList()
@@ -462,6 +484,10 @@ class CastPermissionUtils(
             is Player.EachOpponent -> castingPlayerId != controllerId
             is Player.EnchantedPlayer ->
                 TargetResolutionUtils.enchantedPlayer(sourcePermanentId, state) == castingPlayerId
+            // The player the source creature is attacking (a planeswalker's controller, a battle's
+            // protector) — Wardscale Dragon. A source that isn't attacking has no defending player.
+            is Player.DefendingPlayer ->
+                TargetResolutionUtils.defendingPlayerOfAttacker(state, sourcePermanentId) == castingPlayerId
             is Player.Each, is Player.Any, is Player.ActivePlayerFirst, is Player.EachStartingWithYou,
             is Player.EachStartingWithNextOpponent -> true
             // Target-bound references (TargetPlayer, …) have no meaning for a continuous static.
@@ -1398,6 +1424,20 @@ class CastPermissionUtils(
     }
 
     /**
+     * True when the mana abilities of [sourceId], activated by [activatorId], cost more mana than
+     * printed — an [com.wingedsheep.sdk.scripting.IncreaseActivatedAbilityCost] that reaches mana
+     * abilities (Oppressive Rays: "Activated abilities of enchanted creature cost {3} more to
+     * activate") and isn't cancelled by a reduction. The same net [applyActivatedAbilityCostReduction]
+     * charges a manual activation, asked for a mana ability with no targets (CR 605.1a: a mana ability
+     * never targets).
+     */
+    fun taxesManaAbilities(state: GameState, sourceId: EntityId, activatorId: EntityId): Boolean =
+        sumActivatedAbilityCostModifications(
+            state, sourceId, activatorId, onceOnlyKind = null, isManaAbility = true,
+            chosenTargetIds = emptyList(), abilityKeyword = null, isLoyaltyAbility = false,
+        ).first < 0
+
+    /**
      * True when either kind of activation prohibition forbids [activatingPlayerId] from activating
      * an ability of [sourceId]: a who-blind [PreventActivatedAbilities] lock
      * ([isActivationPrevented] — Pithing Needle, Cursed Totem) or a who/when-scoped
@@ -1498,8 +1538,8 @@ class CastPermissionUtils(
      * (own-permanent and any-player-may paths), `ManaAbilityEnumerator`, `ZoneActivatedAbilityEnumerator`
      * (graveyard, hand and command zone) — the enumerators that construct an `ActivateAbility`.
      * Not literally every path: `ManaSolver`'s auto-tap payment search filters on `isManaAbility`
-     * with no permission check, so a power-up *mana* ability (none is printed today) could still be
-     * auto-tapped for a cost.
+     * and its `ManaAbilityActivationGate` (activation locks and taxes) but not on this check, so a
+     * power-up *mana* ability (none is printed today) could still be auto-tapped for a cost.
      */
     fun isPowerUpActivationRestricted(state: GameState, ability: ActivatedAbility): Boolean =
         ability.isPowerUp && state.turnNumber in state.powerUpRestrictedTurns
@@ -2038,7 +2078,13 @@ class CastPermissionUtils(
     fun lowerReferencedManaCost(
         state: GameState,
         sourceId: EntityId,
-        cost: AbilityCost
+        cost: AbilityCost,
+        /**
+         * The cards this activation's cost exiles (`costPayment.exiledCards`), which price an
+         * [AbilityCost.ExiledCardManaCost]. Null or empty — the card isn't chosen yet — leaves it
+         * un-lowered, for the choice pause to ask and the enumerator to price per candidate.
+         */
+        exiledCards: List<EntityId>? = null,
     ): AbilityCost {
         fun lower(c: AbilityCost): AbilityCost = when (c) {
             is AbilityCost.AttachedPermanentManaCost -> {
@@ -2053,10 +2099,28 @@ class CastPermissionUtils(
             }
             is AbilityCost.OwnManaCost -> com.wingedsheep.engine.handlers.ownManaCostOrNull(state, sourceId)
                 ?.let { AbilityCost.Atom(CostAtom.Mana(it)) } ?: c
-            is AbilityCost.Composite -> AbilityCost.Composite(c.costs.map { lower(it) })
+            is AbilityCost.ExiledCardManaCost -> exiledCards?.firstOrNull()
+                ?.let { com.wingedsheep.engine.handlers.ownManaCostOrNull(state, it) }
+                ?.let { AbilityCost.Atom(CostAtom.Mana(it)) } ?: c
+            is AbilityCost.Composite -> AbilityCost.Composite(
+                c.costs.map { lower(it) }.let { lowered ->
+                    // The chosen card's price joins any mana the cost already names, so the
+                    // activation keeps one mana atom (every pricing path reads the first).
+                    if (AbilityCost.ExiledCardManaCost in c.costs) mergeManaAtoms(lowered) else lowered
+                }
+            )
             else -> c
         }
         return lower(cost)
+    }
+
+    private fun mergeManaAtoms(costs: List<AbilityCost>): List<AbilityCost> {
+        val mana = costs.mapNotNull { ((it as? AbilityCost.Atom)?.atom as? CostAtom.Mana)?.cost }
+        if (mana.size < 2) return costs
+        val merged = AbilityCost.Atom(CostAtom.Mana(mana.reduce { a, b -> a + b }))
+        val first = costs.indexOfFirst { (it as? AbilityCost.Atom)?.atom is CostAtom.Mana }
+        return costs.filterIndexed { i, it -> i == first || (it as? AbilityCost.Atom)?.atom !is CostAtom.Mana }
+            .map { if ((it as? AbilityCost.Atom)?.atom is CostAtom.Mana) merged else it }
     }
 
     fun relaxAbilityCostColorsIfAny(

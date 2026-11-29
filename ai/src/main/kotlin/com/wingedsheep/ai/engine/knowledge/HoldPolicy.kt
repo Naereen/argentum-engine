@@ -278,6 +278,18 @@ class HoldPolicy(
             ) {
                 return TimingVerdict.NoWindow
             }
+            // A cantrip's combat lever where it buys nothing (Stun at their end step): the draw
+            // comes just the same when the instant is cast in the lever's window. Patience's
+            // releases still let it go as a plain cantrip.
+            if (resolves != null && intent.speed == Speed.INSTANT &&
+                ExpiringGrantWindow.cantripLeverBuysNothing(
+                    state, playerId, resolves, cast.targets + cast.modeTargetsOrdered.flatten(), intents,
+                    fightMustBeOn = state.stack.isEmpty(),
+                ) &&
+                !Patience.releasedOutright(state, state.projectedState, playerId)
+            ) {
+                return TimingVerdict.NoWindow
+            }
         }
         // A creature borrowed until end of turn after the turn's last fight goes home unused.
         if (borrowedCreaturesGoHome && cast != null) {
@@ -314,7 +326,7 @@ class HoldPolicy(
             }
         }
 
-        val window = windowVerdictFor(state, playerId, intent, cast, leaf, cardName)
+        val window = windowVerdictFor(state, playerId, castSpeedIntent(state, playerId, intent, cast), cast, leaf, cardName)
         // A card that accomplishes nothing here is already floored below passing; there is no
         // target trade left to price on top of that.
         if (window is TimingVerdict.NoWindow) return window
@@ -341,13 +353,18 @@ class HoldPolicy(
     }
 
     /**
-     * What [cast] resolves: the spell's effect, or for a modal spell the modes it chose. Null for a
-     * shape this does not read — a split or adventure face, a fused cast, or a modal spell cast
-     * without its modes named.
+     * What [cast] resolves: the spell's effect, or for a modal spell the modes it chose — of the
+     * half it casts, for one half of a split or aftermath card (CR 709.3). Null for a shape this
+     * does not read — a fused cast, a card with faces cast whole (an Adventure's creature, a modal
+     * DFC's front), or a modal spell cast without its modes named.
      */
     private fun castEffects(definition: CardDefinition, cast: CastSpell): List<Effect>? {
-        if (cast.faceIndex != null || cast.castFused || definition.cardFaces.isNotEmpty()) return null
-        val effect = definition.script.spellEffect ?: return null
+        if (cast.castFused) return null
+        val script = when (val index = cast.faceIndex) {
+            null -> definition.script.takeIf { definition.cardFaces.isEmpty() }
+            else -> definition.cardFaces.getOrNull(index)?.script
+        } ?: return null
+        val effect = script.spellEffect ?: return null
         if (effect !is ModalEffect) return listOf(effect)
         if (cast.chosenModes.isEmpty()) return null
         return cast.chosenModes.map { effect.modes.getOrNull(it)?.effect ?: return null }
@@ -410,12 +427,25 @@ class HoldPolicy(
         if (activation == null) return TimingVerdict.Neutral
         if (!(holdExpiringGrantsForCombat || refuseUnspendableGrants || refuseDeadSearches ||
                 refuseEmptyPayoffs || drawWithIdleMana || refuseWastedPayoffs || tapToGrowAtTheirEndStep ||
-                tapToPingAtTheirEndStep)
+                tapToPingAtTheirEndStep || forcedAttacksOnTheirTurn)
         ) {
             return TimingVerdict.Neutral
         }
         val ability = intents.activatedAbility(cardName, activation.abilityId)
             ?: return TimingVerdict.Neutral
+        // "{T}: Each creature attacks this turn if able" (Goblin Diplomats): on the opponent's turn
+        // before they attack it forces their attack — the activation twin of the spell reading in
+        // [verdictFor]. On our own turn the same requirement binds only our creatures: a price. Only
+        // rewarded while another untapped creature of ours is left to block the attack it forces.
+        if (forcedAttacksOnTheirTurn) {
+            if (ForcedAttackWindow.bindsOwnAttackNow(state, playerId, ability.effect)) return TimingVerdict.NoWindow
+            if (ForcedAttackWindow.forcesAnAttack(
+                    state, playerId, ability.effect, activation.targets.mapNotNull { (it as? ChosenTarget.Player)?.playerId },
+                ) && ForcedAttackWindow.keepsABlocker(state, playerId, activation.sourceId)
+            ) {
+                return TimingVerdict.Adjust(FORCED_ATTACK_WINDOW, reason = "forces their attack")
+            }
+        }
         // A search that can find nothing is a lost permanent and a shuffle, in every window.
         if (refuseDeadSearches) {
             val predicates = intents.predicates
@@ -872,6 +902,21 @@ class HoldPolicy(
                 !entity.has<TappedComponent>() &&
                 (damageDealt || (!entity.has<AttackingComponent>() && !entity.has<BlockingComponent>()))
         }
+    }
+
+    /**
+     * [intent] as fast as the cast in hand actually is. A sorcery-speed card offered outside our own
+     * main phase on an empty stack can only be there through a flash grant — "you may cast spells
+     * this turn as though they had flash" (Borne Upon a Wind), "the next sorcery spell you cast this
+     * turn can be cast as though it had flash" (Quicken) — and is then timed as the instant it is
+     * being cast as: a Divination flashed in at the opponent's end step earns the cantrip's end-step
+     * window rather than tying with passing.
+     */
+    private fun castSpeedIntent(state: GameState, playerId: EntityId, intent: CardIntent, cast: CastSpell?): CardIntent {
+        if (cast == null || intent.speed != Speed.SORCERY) return intent
+        val sorceryTiming = state.activePlayerId == playerId && state.stack.isEmpty() &&
+            (state.step == Step.PRECOMBAT_MAIN || state.step == Step.POSTCOMBAT_MAIN)
+        return if (sorceryTiming) intent else intent.copy(speed = Speed.INSTANT)
     }
 
     /** The last window before our own turn — the deadline every "hold it" argument runs out at. */

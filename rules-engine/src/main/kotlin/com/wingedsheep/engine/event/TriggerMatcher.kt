@@ -289,7 +289,7 @@ class TriggerMatcher(
                 // The recipient form ("is dealt damage") matches in the main loop; the per-source
                 // form ("a source deals damage to this") is detectDamagedBySourceTriggers' alone.
                 if (trigger.source != null) return false
-                if (event !is DamageDealtEvent) return false
+                if (event !is DamageDealtEvent || !matchesDamageType(trigger.damageType, event)) return false
                 if (binding == TriggerBinding.SELF) return event.targetId == sourceId
                 if (binding == TriggerBinding.OTHER && event.targetId == sourceId) return false
                 // Observer form: the damaged permanent must match the recipient filter. A player
@@ -828,6 +828,18 @@ class TriggerMatcher(
                     event.connivingPermanentId,
                     filter,
                     PredicateContext(controllerId = controllerId, sourceId = sourceId)
+                )
+            }
+            is EventPattern.FoughtEvent -> {
+                // Detection runs before state-based actions, so a fighter the fight's damage kills is
+                // still on the battlefield here and the filter reads the live object. One that a later
+                // step of the same resolution moved away ("fights, then …") is read off the battlefield.
+                if (event !is com.wingedsheep.engine.core.CreatureFoughtEvent) return false
+                if (binding == TriggerBinding.SELF && event.creatureId != sourceId) return false
+                if (binding == TriggerBinding.OTHER && event.creatureId == sourceId) return false
+                trigger.filter == GameObjectFilter.Any || predicateEvaluator.matches(
+                    state, state.projectedState, event.creatureId, trigger.filter,
+                    com.wingedsheep.engine.handlers.PredicateContext(controllerId = controllerId, sourceId = sourceId)
                 )
             }
             is EventPattern.ExploitedEvent -> {
@@ -2170,18 +2182,6 @@ class TriggerMatcher(
     }
 
     /**
-     * Extract a subtype value from a GameObjectFilter (used for DealsDamageEvent.sourceFilter).
-     */
-    fun extractSubtypeFromFilter(filter: GameObjectFilter): String? {
-        for (predicate in filter.cardPredicates) {
-            if (predicate is com.wingedsheep.sdk.scripting.predicates.CardPredicate.HasSubtype) {
-                return predicate.subtype.value
-            }
-        }
-        return null
-    }
-
-    /**
      * Check if a BecomesTargetEvent matches a BecomesTargetEvent trigger.
      * Validates binding (SELF = targeted entity is this permanent) and
      * checks the targetFilter against the targeted entity.
@@ -2327,6 +2327,12 @@ class TriggerMatcher(
         return predicateEvaluator.matchesSnapshot(state, lastKnown, sourceFilter, context, zone = com.wingedsheep.sdk.core.Zone.BATTLEFIELD)
     }
 
+    /** Combat/noncombat gate for a damage trigger; [DamageType.Any] matches both. */
+    fun matchesDamageType(damageType: DamageType, event: DamageDealtEvent): Boolean =
+        damageType == DamageType.Any ||
+            (damageType == DamageType.Combat && event.isCombatDamage) ||
+            (damageType == DamageType.NonCombat && !event.isCombatDamage)
+
     fun matchesDealsDamageTrigger(
         trigger: EventPattern.DealsDamageEvent,
         event: DamageDealtEvent,
@@ -2339,9 +2345,7 @@ class TriggerMatcher(
          */
         abilitySourceId: EntityId? = null
     ): Boolean {
-        val combatMatches = trigger.damageType == DamageType.Any ||
-            (trigger.damageType == DamageType.Combat && event.isCombatDamage) ||
-            (trigger.damageType == DamageType.NonCombat && !event.isCombatDamage)
+        val combatMatches = matchesDamageType(trigger.damageType, event)
         // The recipient is read as it was when the damage was dealt when it has since left the
         // battlefield — a creature destroyed by this very damage is still "a creature an opponent
         // controls" (CR 603.10), even a token already swept out of existence.
@@ -3161,6 +3165,7 @@ class TriggerMatcher(
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.BlockPairedWithEntityThisTurn -> false
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.BlockPairedWithMatchingThisTurn -> false
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.IsBlockingEntity -> false
+        is com.wingedsheep.sdk.scripting.predicates.StatePredicate.IsPairedWith -> false
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.IsEntity -> false
         // Suspected (CR 701.60a) reads off the floating-effect list, which is available here, so a
         // "whenever a suspected creature …" trigger filter gates exactly instead of failing open.
@@ -3319,6 +3324,7 @@ class TriggerMatcher(
         com.wingedsheep.sdk.scripting.predicates.StatePredicate.HasSingleTarget,
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.AttachedToCardType -> true
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.AttachedTo -> true
+        is com.wingedsheep.sdk.scripting.predicates.StatePredicate.HasAttached -> true
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.ControllerMeets -> true
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.IsEnchantedByAura -> true
         // Counter predicates require last-known-info to evaluate a creature that has already left

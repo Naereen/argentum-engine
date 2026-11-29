@@ -66,6 +66,7 @@
             "com.wingedsheep.engine.state.components.stack.SpellOnStackComponent": {
                 "type": "com.wingedsheep.engine.state.components.stack.SpellOnStackComponent",
                 "casterId": "player-1",
+                "castOrdinalThisTurn": 1,
                 "castFromZone": "Hand"
             },
             "com.wingedsheep.engine.state.components.stack.TargetsComponent": {
@@ -189,7 +190,8 @@
             "logicalZone": {
                 "ownerId": "card-1001",
                 "zoneType": "Stack"
-            }
+            },
+            "previousGeneration": 1
         },
         "card-1002": {
             "generation": 2,

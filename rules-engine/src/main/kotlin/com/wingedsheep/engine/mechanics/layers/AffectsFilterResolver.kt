@@ -35,6 +35,12 @@ import com.wingedsheep.engine.state.components.identity.MorphDataComponent
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.model.EntityId
+import com.wingedsheep.sdk.scripting.GameObjectFilter
+import com.wingedsheep.sdk.scripting.conditions.AllConditions
+import com.wingedsheep.sdk.scripting.conditions.AnyCondition
+import com.wingedsheep.sdk.scripting.conditions.Condition
+import com.wingedsheep.sdk.scripting.conditions.EntityMatches
+import com.wingedsheep.sdk.scripting.conditions.NotCondition
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
@@ -376,6 +382,7 @@ internal class AffectsFilterResolver(
 
         return state.getBattlefield().filter { entityId ->
             if (groupFilter.excludeSelf && entityId == sourceId) return@filter false
+            if (entityId in groupFilter.excludedEntities) return@filter false
 
             val container = state.getEntity(entityId) ?: return@filter false
             val card = container.get<CardComponent>() ?: return@filter false
@@ -604,20 +611,27 @@ internal class AffectsFilterResolver(
         // (there's no per-recipient "source" here); it's only evaluated in damage-prevention
         // recipient filters via PredicateEvaluator. Never match in this context.
         StatePredicate.InSameBandAsSource -> false
-        // Source-relative: "blocking the source" needs the ability's source permanent, absent in
-        // group-static projection. Only meaningful in target/group-damage contexts via
-        // PredicateEvaluator. Never match here.
-        StatePredicate.IsBlockingSource -> false
-        // The reverse direction ("creatures it's blocking") — same: no source permanent here.
-        StatePredicate.IsBlockedBySource -> false
-        // Same reasoning for the both-directions live pairing — no source permanent here.
-        StatePredicate.IsCombatPairedWithSource -> false
+        // Source-relative combat pairing (CR 509), read live against the static ability's own source
+        // permanent: "Creatures blocking or blocked by this creature have lifelink" (Alms Beast).
+        // Combat components aren't projected, so reading base state is correct here.
+        StatePredicate.IsBlockingSource ->
+            sourceId != null && CombatStatusQueries.isBlockingSource(container, sourceId)
+        StatePredicate.IsBlockedBySource ->
+            sourceId != null && CombatStatusQueries.isBlockedBySource(state, entityId, sourceId)
+        StatePredicate.IsCombatPairedWithSource ->
+            sourceId != null && CombatStatusQueries.isCombatPairedWithSource(state, entityId, container, sourceId)
         // Loop-relative; only meaningful inside a ForEach at resolution, never in projection.
         StatePredicate.IsBlockingIterationEntity -> false
         // Role-relative ("blocking it"); needs an effect context, never present in projection.
         is StatePredicate.IsBlockingEntity -> false
-        // Reference-relative identity; projection has no effect context to resolve it.
-        is StatePredicate.IsEntity -> false
+        // Nested partner filter needs the full evaluator — fails closed in projection like the
+        // other relational predicates here.
+        is StatePredicate.IsPairedWith -> false
+        // Reference-relative identity: a reference pinned at resolution (ResolutionFilterBaker)
+        // names its object outright; any other needs an effect context projection doesn't have.
+        is StatePredicate.IsEntity ->
+            (predicate.reference as? EffectTarget.SpecificEntity)
+                ?.entityId == entityId
         // Source-relative: "created with the source" needs the ability's source permanent, absent
         // in group-static projection. Only meaningful in target/gather-filter contexts via
         // PredicateEvaluator. Never match here.
@@ -872,6 +886,8 @@ internal class AffectsFilterResolver(
         // resolve that "you", so this predicate is only meaningful in target/condition contexts via
         // PredicateEvaluator (where the controllerId is supplied). Never match in projection.
         is StatePredicate.AttachedTo -> false
+        // Its inverse ("with <filter> attached") nests a filter the same way — same reasoning.
+        is StatePredicate.HasAttached -> false
         // "whose controller <condition>" needs a condition evaluated for the candidate's
         // controller, which the group-static projection pass cannot do here.
         // Only meaningful in target/condition contexts via PredicateEvaluator.
@@ -1224,6 +1240,7 @@ internal class AffectsFilterResolver(
         is CardPredicate.SharesNameWith,
         is CardPredicate.SharesColorWithPermanentYouControl,
         is CardPredicate.SharesNameWithYourCard,
+        is CardPredicate.SharesNameWithAttachment,
         is CardPredicate.DoesNotShareCreatureTypeWithPermanentYouControl,
         is CardPredicate.DoesNotShareLandTypeWithPermanentYouControl,
         is CardPredicate.HasSubtypeFromVariable,
@@ -1266,6 +1283,23 @@ internal class AffectsFilterResolver(
  */
 internal fun keywordsReadBy(filter: AffectsFilter): Set<Keyword> {
     if (filter !is AffectsFilter.Generic) return emptySet()
+    return keywordsReadBy(filter.groupFilter.baseFilter)
+}
+
+/**
+ * The keywords a condition reads through an [EntityMatches] filter ("as long as it has
+ * defender", Manor Gargoyle), looking through [AllConditions] / [AnyCondition] / [NotCondition];
+ * empty for every other condition shape.
+ */
+internal fun keywordsReadBy(condition: Condition): Set<Keyword> = when (condition) {
+    is EntityMatches -> keywordsReadBy(condition.filter)
+    is AllConditions -> condition.conditions.flatMapTo(mutableSetOf(), ::keywordsReadBy)
+    is AnyCondition -> condition.conditions.flatMapTo(mutableSetOf(), ::keywordsReadBy)
+    is NotCondition -> keywordsReadBy(condition.condition)
+    else -> emptySet()
+}
+
+private fun keywordsReadBy(filter: GameObjectFilter): Set<Keyword> {
     val out = mutableSetOf<Keyword>()
     fun visit(p: CardPredicate) {
         when (p) {
@@ -1277,6 +1311,6 @@ internal fun keywordsReadBy(filter: AffectsFilter): Set<Keyword> {
             else -> {}
         }
     }
-    filter.groupFilter.baseFilter.cardPredicates.forEach(::visit)
+    filter.cardPredicates.forEach(::visit)
     return out
 }

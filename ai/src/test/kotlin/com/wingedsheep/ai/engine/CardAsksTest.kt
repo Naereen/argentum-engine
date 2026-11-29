@@ -57,6 +57,16 @@ class CardAsksTest : FunSpec({
         answers("New Perspectives", "Grizzly Bears") shouldBe false
     }
 
+    test("a discount scoped to one alternative cost asks for the cards that have that cost") {
+        // Warbringer: "Dash costs you pay cost {2} less" cheapens only dash cards, so the deck's
+        // dash cards feed it and a card without dash doesn't — not every spell, as an unscoped
+        // "spells you cast cost {2} less" would read.
+        read("Warbringer").asks shouldHaveSize 1
+        answers("Warbringer", "Screamreach Brawler") shouldBe true
+        answers("Warbringer", "Warbringer") shouldBe true
+        answers("Warbringer", "Grizzly Bears") shouldBe false
+    }
+
     test("an ask every deck answers is no ask") {
         // "Creatures you control get +1/+1": every limited deck feeds it.
         read("Glorious Anthem").asks.shouldBeEmpty()
@@ -123,6 +133,23 @@ class CardAsksTest : FunSpec({
                 answers(asker, "Chandra, Flamecaller") shouldBe true
                 answers(asker, "Grizzly Bears") shouldBe false
                 answers(asker, "Lightning Bolt") shouldBe false
+            }
+        }
+    }
+    test("a trigger on activating your artifacts' abilities asks for artifacts") {
+        // Kurkesh, Onakke Ancient: "whenever you activate an ability of an artifact" is fired only
+        // by the deck's own artifacts.
+        answers("Kurkesh, Onakke Ancient", "Bonesplitter") shouldBe true
+        answers("Kurkesh, Onakke Ancient", "Grizzly Bears") shouldBe false
+    }
+
+    test("a trigger on an Aura becoming attached asks for Auras") {
+        // Brood Keeper / Bramble Elemental: "whenever an Aura becomes attached to this creature".
+        for (asker in listOf("Brood Keeper", "Bramble Elemental")) {
+            withClue("$asker asks ${read(asker).asks}") {
+                answers(asker, "Pacifism") shouldBe true
+                answers(asker, "Bonesplitter") shouldBe false
+                answers(asker, "Grizzly Bears") shouldBe false
             }
         }
     }

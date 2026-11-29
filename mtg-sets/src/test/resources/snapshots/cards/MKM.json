@@ -6677,7 +6677,7 @@
                     "to": "Battlefield"
                 },
                 "effect": {
-                    "type": "MarkMustBlockThisTurn",
+                    "type": "MarkMustBlock",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"
@@ -6696,7 +6696,7 @@
                 "id": "Culvert Ambusher:2",
                 "trigger": "TurnFaceUpEvent",
                 "effect": {
-                    "type": "MarkMustBlockThisTurn",
+                    "type": "MarkMustBlock",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t1"
@@ -11539,7 +11539,7 @@
                             }
                         },
                         {
-                            "type": "MarkMustBlockThisTurn",
+                            "type": "MarkMustBlock",
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
@@ -12774,7 +12774,7 @@
                                 "type": "BoundVariable",
                                 "name": "t0"
                             },
-                            "sourceFromAnyZone": true,
+                            "sourceRead": "ANY_ZONE",
                             "exceptions": {
                                 "addedKeywords": [
                                     "FLYING"
@@ -13984,7 +13984,7 @@
                                 },
                                 "duration": "EndOfTurn",
                                 "affected": "Self",
-                                "sourceFromAnyZone": true
+                                "sourceRead": "ANY_ZONE"
                             }
                         }
                     ]
@@ -16005,7 +16005,7 @@
                 "type": "ModifySpellCost",
                 "target": "SelfCast",
                 "modification": {
-                    "type": "IncreaseColoredPerUnit",
+                    "type": "IncreaseManaPerUnit",
                     "symbols": "{W}{U}",
                     "countSource": {
                         "type": "ChosenTargets",

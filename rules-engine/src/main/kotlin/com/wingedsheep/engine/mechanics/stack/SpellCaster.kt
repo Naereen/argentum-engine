@@ -105,6 +105,7 @@ internal class SpellCaster(
         totalManaSpent: Int = 0,
         beheldCards: List<EntityId> = emptyList(),
         convokedCreatures: Map<EntityId, Long> = emptyMap(),
+        delvedCards: Map<EntityId, Long> = emptyMap(),
         discardedAsCostCards: List<EntityId> = emptyList(),
         revealedAsCostSnapshots: List<EntitySnapshot> = emptyList(),
         exiledAsCostCards: List<EntityId> = emptyList(),
@@ -254,6 +255,7 @@ internal class SpellCaster(
             wasMayhem = wasMayhem,
             beheldCards = beheldCards,
             convokedCreatures = convokedCreatures,
+            delvedCards = delvedCards,
             discardedAsCostCards = discardedAsCostCards,
             revealedAsCostSnapshots = revealedAsCostSnapshots,
             exiledAsCostCards = exiledAsCostCards,
@@ -788,6 +790,7 @@ internal class SpellCaster(
                     .updateEntity(cardId) {
                         it.without<com.wingedsheep.engine.state.components.battlefield.SuspendedComponent>()
                             .without<com.wingedsheep.engine.state.components.identity.ExiledFromZoneComponent>()
+                            .without<com.wingedsheep.engine.state.components.identity.MayLookAtInExileComponent>()
                             .without<com.wingedsheep.engine.state.components.battlefield.CountersComponent>()
                             // Foretold-ness was read at cast (ChoiceSlot.FORETOLD); the card is a
                             // new object once it leaves exile (CR 400.7).

@@ -90,6 +90,7 @@ import com.wingedsheep.sdk.scripting.conditions.Exists
 import com.wingedsheep.sdk.scripting.conditions.IsInPhase
 import com.wingedsheep.sdk.scripting.conditions.IsInStep
 import com.wingedsheep.sdk.scripting.conditions.IsFirstCombatPhaseOfTurn
+import com.wingedsheep.sdk.scripting.conditions.IsExtraTurn
 import com.wingedsheep.sdk.scripting.conditions.IsFirstEndStepOfTurn
 import com.wingedsheep.sdk.scripting.conditions.IsFirstUpkeepStepOfTurn
 import com.wingedsheep.sdk.scripting.conditions.IsNotYourTurn
@@ -321,6 +322,7 @@ class ConditionEvaluator(
             is com.wingedsheep.sdk.scripting.conditions.BeforeFirstCombatStepThisTurn,
             com.wingedsheep.sdk.scripting.conditions.AfterCombatThisTurn,
             IsFirstCombatPhaseOfTurn,
+            IsExtraTurn,
             IsFirstEndStepOfTurn,
             IsFirstUpkeepStepOfTurn,
             IsFirstSpellPaidWithTreasureManaCastThisTurn,
@@ -477,6 +479,10 @@ class ConditionEvaluator(
                 if (condition.yoursOnly && notYourTurn) false
                 else state.step in condition.steps
             }
+
+            // The turn began as an extra turn (CR 500.7). Board-derived — a turn-scoped game flag —
+            // so it reads the same at resolution and under projection.
+            is IsExtraTurn -> state.isExtraTurn
 
             // True while we're in the turn's *natural* end step — i.e. an end step the active player
             // hasn't yet marked as an inserted extra (AddAdditionalEndStepsEffect). Board-derived, so
@@ -1222,6 +1228,7 @@ class ConditionEvaluator(
         EffectTarget.AttachedToTriggeringPermanent,
         is EffectTarget.AttackedBy,
         EffectTarget.ChosenCreature,
+        EffectTarget.TokenCreator,
         EffectTarget.Controller,
         EffectTarget.ControllerOfDamageSource,
         EffectTarget.DamageSource,
@@ -2052,6 +2059,7 @@ class ConditionEvaluator(
         val cv = entity?.get<CastChoicesComponent>()?.chosen?.get(slot) ?: return false
         val actual = when (cv) {
             is ChoiceValue.ColorChoice -> cv.color.name
+            is ChoiceValue.ColorsChoice -> cv.colors.joinToString(",") { it.name }
             is ChoiceValue.TextChoice -> cv.text
             is ChoiceValue.NumberChoice -> cv.amount.toString()
             is ChoiceValue.EntityChoice -> cv.entityId.toString()
@@ -2490,7 +2498,7 @@ class ConditionEvaluator(
             isFaceDown = entity.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>(),
             name = card.name
         )
-        return predicates.matchesFilter(triggeringRecord, filter)
+        return predicates.matchesFilter(triggeringRecord, filter, PredicateContext.fromEffectContext(context), state)
     }
 
     private fun evaluateFirstSpellPaidWithTreasureMana(

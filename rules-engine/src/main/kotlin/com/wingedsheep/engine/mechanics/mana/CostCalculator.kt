@@ -1,7 +1,7 @@
 package com.wingedsheep.engine.mechanics.mana
 import com.wingedsheep.engine.state.components.battlefield.chosenCreatureOf
 import com.wingedsheep.engine.state.components.battlefield.chosenSubtype
-import com.wingedsheep.engine.state.components.battlefield.chosenColor
+import com.wingedsheep.engine.state.components.battlefield.chosenColors
 import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.state.components.battlefield.chosenPlayer
 import com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent
@@ -20,6 +20,7 @@ import com.wingedsheep.engine.state.components.player.CreaturesDiedThisTurnCompo
 import com.wingedsheep.engine.state.components.identity.CommanderComponent
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Color
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.ManaCost
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.core.ManaSymbol
@@ -47,7 +48,6 @@ import com.wingedsheep.engine.mechanics.layers.ZoneStaticEffectsComponent
 import com.wingedsheep.sdk.scripting.effects.ModalEffect
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 import com.wingedsheep.sdk.scripting.SpellCostTarget
-import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
 import com.wingedsheep.engine.handlers.DynamicAmountEvaluator
 import com.wingedsheep.engine.handlers.EffectContext
@@ -55,6 +55,7 @@ import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.otaria.cardTextZoneKey
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
+import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils.toEntityId
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.references.Player
@@ -152,6 +153,14 @@ class CostCalculator(
         // Pre-scanned modifiers, so a caller that already scanned doesn't twice.
         modifiers: List<Pair<EntityId, ModifySpellCost>> = scanModifySpellCost(state, spellId),
         announcedX: Int? = null,
+        // The alternative cost the cast pays, named by its keyword (null: the mana cost or an
+        // alternative cost with no keyword) — "dash costs you pay cost {2} less" modifies only a
+        // dash cast ([ModifySpellCost.castUsing]).
+        castUsing: Keyword? = null,
+        // The cost change of the card's own cast-from-zone permission this cast goes through
+        // (`MayCastSelfFromZones.costModification`, Risen Executioner's "if you pay {1} more …"),
+        // or null. Only the caller knows the cast's route, so it hands the change in.
+        zonePermissionModification: CostModification? = null,
     ): ManaCost {
         val manaValue = spellManaValue(cardDef, announcedX)
         val spellColors = spellColorsFor(state, cardDef, casterId)
@@ -166,6 +175,7 @@ class CostCalculator(
             if (ability !is ModifySpellCost) continue
             if (ability.optionalLifePayment != null) continue
             if (ability.target != SpellCostTarget.SelfCast) continue
+            if (!modifiesCastCost(ability, castUsing)) continue
             if (!gatingApplies(state, casterId, cardDef, ability, declaredCostSlot, sourceId = null)) continue
             applyToSpellCast(
                 // A self-cast modifier has no source *permanent*: the card is the spell being cast,
@@ -176,6 +186,21 @@ class CostCalculator(
                 addColoredReduction = { coloredReductionSymbols += it },
                 addColoredReductionWithOverflow = { coloredReductionWithOverflow += it },
                 addColoredIncrease = { coloredIncreaseSymbols += it },
+            )
+        }
+
+        // The cast-from-zone permission's own price change. Its amount reads the card as its
+        // source, so "each *other* creature card in your graveyard" (`notSourceItself()`) skips the
+        // card while it still sits there being priced.
+        if (zonePermissionModification != null) {
+            applyToSpellCast(
+                state, cardDef, casterId, zonePermissionModification, chosenTargets, sourceId = spellId,
+                addGenericReduction = { totalReduction += it },
+                addGenericIncrease = { totalIncrease += it },
+                addColoredReduction = { coloredReductionSymbols += it },
+                addColoredReductionWithOverflow = { coloredReductionWithOverflow += it },
+                addColoredIncrease = { coloredIncreaseSymbols += it },
+                abilitySourceId = spellId,
             )
         }
 
@@ -214,6 +239,7 @@ class CostCalculator(
         // function from their zone (eminence).
         for ((sourceId, ability) in modifiers) {
             if (ability.optionalLifePayment != null) continue
+            if (!modifiesCastCost(ability, castUsing)) continue
             if (!targetMatchesSpell(ability.target, cardDef, casterId, sourceId, state, chosenTargets, fromZone, manaValue, spellColors)) continue
             if (!gatingApplies(state, casterId, cardDef, ability, declaredCostSlot, sourceId)) continue
             applyToSpellCast(
@@ -468,7 +494,7 @@ class CostCalculator(
                 namedPlayerOf(state, sourceId, target.player) == casterId &&
                     matchesCardDefinition(cardDef, target.filter, sourceId, state, state.projectedState, manaValue, spellColors)
             is SpellCostTarget.OpponentsCastTargeting ->
-                opponentsCastTargetingMatches(state, casterId, sourceId, target.targetFilter, chosenTargets)
+                opponentsCastTargetingMatches(state, casterId, sourceId, target, chosenTargets)
             is SpellCostTarget.OpponentsCastFromZones -> {
                 // Source must be controlled by an opponent of the caster, the spell must be cast
                 // from one of the named zones, and the card must match the filter.
@@ -530,21 +556,28 @@ class CostCalculator(
 
     /**
      * True iff the source is controlled by an opponent of the caster, and at least
-     * one of the caster's chosen targets matches [targetFilter] relative to the
-     * source. Implements the matching half of [SpellCostTarget.OpponentsCastTargeting]
-     * (e.g. Terror of the Peaks' "this creature", Kopala's "Merfolk you control").
+     * one of the caster's chosen targets matches [target]'s group relative to the
+     * source — or is the player its `targetPlayer` names. Implements the matching half of
+     * [SpellCostTarget.OpponentsCastTargeting] (e.g. Terror of the Peaks' "this creature",
+     * Kopala's "Merfolk you control", Monastery Siege's "you or a permanent you control").
      */
     private fun opponentsCastTargetingMatches(
         state: GameState,
         casterId: EntityId,
         sourceId: EntityId,
-        targetFilter: GroupFilter,
+        target: SpellCostTarget.OpponentsCastTargeting,
         chosenTargets: List<EntityId>,
     ): Boolean {
         if (chosenTargets.isEmpty()) return false
         val sourceController = modifierController(state, sourceId) ?: return false
         if (sourceController == casterId) return false
-        return anyTargetInGroup(state, predicateEvaluator, sourceId, sourceController, targetFilter, chosenTargets)
+        val protectedPlayer = when (val player = target.targetPlayer) {
+            null -> null
+            Player.You -> sourceController
+            else -> namedPlayerOf(state, sourceId, player)
+        }
+        if (protectedPlayer != null && protectedPlayer in chosenTargets) return true
+        return anyTargetInGroup(state, predicateEvaluator, sourceId, sourceController, target.targetFilter, chosenTargets)
     }
 
     /**
@@ -594,6 +627,14 @@ class CostCalculator(
             }
         }
     }
+
+    /**
+     * Whether [ability] modifies the cost this cast pays: a [ModifySpellCost.castUsing] modifier
+     * ("dash costs you pay cost {2} less") touches only a cast paying that keyword's alternative
+     * cost (CR 118.9), never the mana cost or another alternative cost of the same spell.
+     */
+    private fun modifiesCastCost(ability: ModifySpellCost, castUsing: Keyword?): Boolean =
+        ability.castUsing == null || ability.castUsing == castUsing
 
     private fun filterForGating(target: SpellCostTarget) = when (target) {
         is SpellCostTarget.YouCast -> target.filter
@@ -661,11 +702,12 @@ class CostCalculator(
                     .filterIsInstance<ManaSymbol.Colored>()
                     .forEach(addColoredIncrease)
             }
-            is CostModification.IncreaseColoredPerUnit -> {
+            is CostModification.IncreaseManaPerUnit -> {
                 val units =
                     evaluateReduction(state, modification.countSource, casterId, chosenTargets, abilitySourceId, cardDef)
-                val coloredSymbols = ManaCost.parse(modification.symbols).symbols
-                    .filterIsInstance<ManaSymbol.Colored>()
+                val perUnit = ManaCost.parse(modification.symbols)
+                val coloredSymbols = perUnit.symbols.filterIsInstance<ManaSymbol.Colored>()
+                if (units > 0 && perUnit.genericAmount > 0) addGenericIncrease(units * perUnit.genericAmount)
                 repeat(units) { coloredSymbols.forEach(addColoredIncrease) }
             }
             is CostModification.IncreaseGenericPerOtherSpellThisTurn -> {
@@ -737,8 +779,14 @@ class CostCalculator(
             // "for each target [beyond the first]" — different players and objects, not uses of
             // the word "target" (Hinata's ruling). 0 while targets are still unchosen;
             // [calculateMinPossibleCost] prices the cheapest reachable count for affordability.
-            is CostReductionSource.ChosenTargets ->
-                (chosenTargets.distinct().size - source.beyond).coerceAtLeast(0)
+            // With a filter only the matching targets count — "for each creature it targets"
+            // (Battlefield Thaumaturge), read relative to the modifier's permanent.
+            is CostReductionSource.ChosenTargets -> {
+                val counted = source.filter?.let { filter ->
+                    countTargetsMatchingFilter(state, playerId, chosenTargets.distinct(), filter, abilitySourceId)
+                } ?: chosenTargets.distinct().size
+                (counted - source.beyond).coerceAtLeast(0)
+            }
             is CostReductionSource.FixedIfCreatureAttackingYou -> {
                 if (isAnyCreatureAttacking(state, playerId)) source.amount else 0
             }
@@ -1136,6 +1184,8 @@ class CostCalculator(
         card: CardDefinition = cardDef,
         declaredCostSlot: ChoiceSlot? = null,
         announcedX: Int? = null,
+        castUsing: Keyword? = null,
+        zonePermissionModification: CostModification? = null,
     ): TargetPricedCost {
         val modifiers = scanModifySpellCost(state, spellId)
         val countsTargets = targetCountDirections(
@@ -1148,18 +1198,83 @@ class CostCalculator(
                 priceByTargets(
                     state, cardDef, casterId, spellId, baseCost, selection.flatMap { modal.modes[it].targetRequirements },
                     withTable = false, fromZone = fromZone, card = card, declaredCostSlot = declaredCostSlot,
-                    announcedX = announcedX,
+                    announcedX = announcedX, castUsing = castUsing, zonePermissionModification = zonePermissionModification,
                 ).min
             }.minBy { it.cmc }
             return TargetPricedCost(cheapest, null)
         }
         val pricing = TargetPricing(
             state, cardDef, casterId, spellId, baseCost, declared, modifiers, fromZone, card, declaredCostSlot, announcedX,
+            castUsing, zonePermissionModification,
         )
         if (!countsTargets) return TargetPricedCost(pricing.priced(pricing.optimisticTargets), null)
+        val key = perTargetCountKey(state, cardDef, modifiers)
+        if (key != null) {
+            val table = pricing.pricedByDistinctAndMatching(key)
+            return TargetPricedCost(table.values.minBy { it.cmc }, if (withTable) table else null)
+        }
         val range = pricing.countRange()
         val min = listOf(range.first, range.last).map(pricing::pricedAt).minBy { it.cmc }
         return TargetPricedCost(min, if (withTable) range.associateWith(pricing::pricedAt) else null)
+    }
+
+    /**
+     * The filter the filtered per-target modifiers in play count by ("for each creature it
+     * targets" — Battlefield Thaumaturge) — the spell's own and the battlefield's, whether or not
+     * they apply to this cast, so [targetPriceCountedIds] reaches the same answer from the state
+     * alone. With one, a spell's price depends on how many different targets it has (for any
+     * modifier counting every target — Hinata, Fireball) *and* how many of them match, so
+     * [priceByTargets] keys its table by both ([targetPriceKey]). Null when no per-target modifier
+     * in play has a filter — or two have different ones, which no card prints yet: the table is
+     * then keyed by different targets alone.
+     */
+    private fun perTargetCountKey(
+        state: GameState,
+        cardDef: CardDefinition,
+        modifiers: List<Pair<EntityId, ModifySpellCost>>,
+    ): PerTargetKey? {
+        val keyed = buildList {
+            for (ability in cardDef.script.staticAbilities) {
+                if (ability is ModifySpellCost && ability.target == SpellCostTarget.SelfCast) {
+                    chosenTargetsSource(ability.modification)?.let { add(null to it) }
+                }
+            }
+            for ((sourceId, ability) in modifiers) chosenTargetsSource(ability.modification)?.let { add(sourceId to it) }
+        }
+        val filtered = keyed.filter { it.second.filter != null }
+        val (sourceId, first) = filtered.firstOrNull() ?: return null
+        if (filtered.any { it.second.filter != first.filter }) return null
+        return PerTargetKey(first.filter!!, sourceId)
+    }
+
+    private class PerTargetKey(val filter: GameObjectFilter, val sourceId: EntityId?)
+
+    private fun chosenTargetsSource(modification: CostModification): CostReductionSource.ChosenTargets? =
+        (sourceFromModification(modification) ?: when (modification) {
+            is CostModification.IncreaseGenericBy -> modification.source
+            is CostModification.IncreaseManaPerUnit -> modification.countSource
+            else -> null
+        }) as? CostReductionSource.ChosenTargets
+
+    /**
+     * The objects that count as matching targets when [cardDef]'s `manaCostByTargetCount` table is
+     * keyed by [targetPriceKey] ([perTargetCountKey]) — every object in play matching the filter,
+     * so the client can count the chosen targets among them. Null when the table is keyed by
+     * different targets alone.
+     */
+    fun targetPriceCountedIds(state: GameState, cardDef: CardDefinition, casterId: EntityId): List<EntityId>? {
+        val key = perTargetCountKey(state, cardDef, scanModifySpellCost(state)) ?: return null
+        val candidates = buildList {
+            addAll(state.getBattlefield())
+            addAll(state.stack)
+            for (playerId in state.turnOrder) {
+                addAll(state.getZone(playerId, Zone.GRAVEYARD))
+                addAll(state.getZone(playerId, Zone.EXILE))
+            }
+        }
+        val projected = state.projectedState
+        val context = PredicateContext(controllerId = casterId, sourceId = key.sourceId)
+        return candidates.filter { predicateEvaluator.matches(state, projected, it, key.filter, context) }
     }
 
     /**
@@ -1199,6 +1314,8 @@ class CostCalculator(
         private val card: CardDefinition,
         private val declaredCostSlot: ChoiceSlot?,
         private val announcedX: Int?,
+        private val castUsing: Keyword?,
+        private val zonePermissionModification: CostModification?,
     ) {
         private val legalByRequirement: List<List<EntityId>> by lazy {
             requirements.map { targetFinder.findLegalTargets(state, it, casterId, sourceId = spellId).distinct() }
@@ -1256,11 +1373,31 @@ class CostCalculator(
         fun priced(targets: List<EntityId>): ManaCost =
             calculateEffectiveCost(
                 state, cardDef, casterId, targets, fromZone, declaredCostSlot, baseCost = baseCost, card = card,
-                spellId = spellId, modifiers = modifiers, announcedX = announcedX,
+                spellId = spellId, modifiers = modifiers, announcedX = announcedX, castUsing = castUsing,
+                zonePermissionModification = zonePermissionModification,
             )
 
         /** Priced with [count] different targets, the discount-earning ones first. */
         fun pricedAt(count: Int): ManaCost = priced((optimisticTargets + legalTargets).distinct().take(count))
+
+        /**
+         * Every reachable pair of different-target count ([countRange]) and how many of those
+         * match [key]'s filter, priced and keyed by [targetPriceKey] — the discount-earning
+         * targets first within each side.
+         */
+        fun pricedByDistinctAndMatching(key: PerTargetKey): Map<Int, ManaCost> {
+            val projected = state.projectedState
+            val context = PredicateContext(controllerId = casterId, sourceId = key.sourceId)
+            val (matching, others) = (optimisticTargets + legalTargets).distinct()
+                .partition { predicateEvaluator.matches(state, projected, it, key.filter, context) }
+            return buildMap {
+                for (distinct in countRange()) {
+                    for (matched in maxOf(0, distinct - others.size)..minOf(distinct, matching.size)) {
+                        put(targetPriceKey(distinct, matched), priced(matching.take(matched) + others.take(distinct - matched)))
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1425,7 +1562,7 @@ class CostCalculator(
     private fun targetCountDirection(modification: CostModification): Boolean? {
         val source = sourceFromModification(modification) ?: when (modification) {
             is CostModification.IncreaseGenericBy -> modification.source
-            is CostModification.IncreaseColoredPerUnit -> modification.countSource
+            is CostModification.IncreaseManaPerUnit -> modification.countSource
             else -> null
         }
         if (source !is CostReductionSource.ChosenTargets) return null
@@ -1474,6 +1611,19 @@ class CostCalculator(
         return targets.any { entityId ->
             predicateEvaluator.matches(state, projected, entityId, filter, context)
         }
+    }
+
+    /** How many of [targets] match the filter, read like [anyTargetMatchesFilter]. */
+    private fun countTargetsMatchingFilter(
+        state: GameState,
+        playerId: EntityId,
+        targets: List<EntityId>,
+        filter: GameObjectFilter,
+        sourceId: EntityId? = null,
+    ): Int {
+        val projected = state.projectedState
+        val context = PredicateContext(controllerId = playerId, sourceId = sourceId)
+        return targets.count { predicateEvaluator.matches(state, projected, it, filter, context) }
     }
 
     /** The first of [candidates] matching the filter. */
@@ -2025,16 +2175,14 @@ class CostCalculator(
             is CardPredicate.SharesNameWith -> true
             is CardPredicate.SharesColorWithPermanentYouControl -> true
             is CardPredicate.SharesNameWithYourCard -> true
+            is CardPredicate.SharesNameWithAttachment -> true
             is CardPredicate.DoesNotShareCreatureTypeWithPermanentYouControl -> true
             is CardPredicate.DoesNotShareLandTypeWithPermanentYouControl -> true
             CardPredicate.SharesColorWithRecipient -> false
             CardPredicate.SharesColorWithTriggeringMana -> false
             CardPredicate.SharesChosenColorWithSource -> {
                 if (sourceEntityId == null || state == null) return false
-                val chosenColor = state.getEntity(sourceEntityId)
-                    ?.chosenColor()
-                    ?: return false
-                spellColors.contains(chosenColor)
+                state.getEntity(sourceEntityId)?.chosenColors().orEmpty().any { it in spellColors }
             }
 
             is CardPredicate.HasSubtypeFromVariable -> true
@@ -2474,9 +2622,10 @@ class CostCalculator(
         fromZone: Zone? = null,
         announcedX: Int? = null,
         spellId: EntityId? = null,
+        castUsing: Keyword? = null,
     ): ManaCost = calculateEffectiveCost(
         state, cardDef, casterId, chosenTargets, fromZone, baseCost = alternativeCost, spellId = spellId,
-        announcedX = announcedX,
+        announcedX = announcedX, castUsing = castUsing,
     )
 
     /**
@@ -2515,19 +2664,29 @@ class CostCalculator(
         targets: List<ChosenTarget>
     ): Int {
         if (targets.isEmpty()) return 0
-        val targetEntityIds = targets.mapNotNull { (it as? ChosenTarget.Permanent)?.entityId }
-        if (targetEntityIds.isEmpty()) return 0
+        // Player targets too: a `targetPlayer` life tax counts a spell that targets that player.
+        val targetEntityIds = targets.map { it.toEntityId() }
         var total = 0
         for ((sourceId, ability) in scanModifySpellCost(state)) {
             val target = ability.target as? SpellCostTarget.OpponentsCastTargeting ?: continue
             val modification = ability.modification as? CostModification.IncreaseLife ?: continue
-            if (!opponentsCastTargetingMatches(state, casterId, sourceId, target.targetFilter, targetEntityIds)) continue
+            if (!opponentsCastTargetingMatches(state, casterId, sourceId, target, targetEntityIds)) continue
             total += modification.amount
         }
         return total
     }
 
     companion object {
+        /**
+         * How a `manaCostByTargetCount` key packs two counts when the action carries
+         * `targetPriceCountedIds`: `distinct + TARGET_PRICE_MATCHED_STRIDE * matched`, where
+         * `distinct` is the spell's different targets and `matched` how many are counted ids. No
+         * spell reaches a thousand targets.
+         */
+        const val TARGET_PRICE_MATCHED_STRIDE = 1000
+
+        fun targetPriceKey(distinct: Int, matched: Int): Int = distinct + TARGET_PRICE_MATCHED_STRIDE * matched
+
         /** The X [minPossibleXCredit] prices at — far above any reduction a board can supply. */
         private const val X_CREDIT_PROBE = 1000
 

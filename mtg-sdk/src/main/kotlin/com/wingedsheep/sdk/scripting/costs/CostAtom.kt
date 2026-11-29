@@ -307,6 +307,8 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
                 else -> "$minCount or more "
             })
             if (excludeSelf) append("other ")
+            // Only untapped permanents can be tapped (CR 701.26a), and the printed text says so.
+            if (action == PermanentCostAction.TAP) append("untapped ")
             append("${filter.description}s you control")
             if (minMeasure > 0) when (xMeasure) {
                 VariableCostMeasure.TOTAL_POWER -> append(" with total power $minMeasure or more")
@@ -325,20 +327,32 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
      * Discard [count] cards matching [filter].
      *
      * @property random when true the discard is at random (no player selection — e.g. Pillaging Horde).
+     * @property sameName when true the [count] discarded cards must all have the same name —
+     *   "discard two nonland cards with the same name" (Sphinx of the Chimes). The
+     *   [TapPermanents.sharedCreatureType] twin over names: payable only when some name is held by at
+     *   least [count] matching cards in hand, and a payment whose cards' names differ is rejected.
+     *   Wired for activated-ability costs; the spell additional-cost and "unless you pay" rails
+     *   report it unpayable. A chosen-card constraint, so it can't combine with [random].
      */
     @SerialName("AtomDiscard")
     @Serializable
     data class Discard(
         val count: Int = 1,
         val filter: GameObjectFilter = GameObjectFilter.Any,
-        val random: Boolean = false
+        val random: Boolean = false,
+        val sameName: Boolean = false
     ) : CostAtom {
+        init {
+            require(!(random && sameName)) { "A same-name discard is chosen, not random" }
+        }
+
         // A random discard is paid without the player choosing which cards, so it takes no selection.
         override val selectionCount: Int get() = if (random) 0 else count
         override val description: String get() = buildString {
             append("discard ")
             append(quantify(count, filter.description))
             if (random) append(" at random")
+            if (sameName) append(" with the same name")
         }
 
         override fun applyTextReplacement(replacer: TextReplacer): CostAtom {
@@ -381,6 +395,12 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
      * re-wire the selection, affordability and pause plumbing a second time. The neighbours that
      * don't take it: [PutFromHandOnTopOfLibrary] is a fixed hand→library move with no pool
      * widening, and [Sacrifice] moves permanents, not cards.
+     *
+     * [zone] = [Zone.STACK] reads "exile an instant or sorcery spell **you control**" (Nivmagus
+     * Elemental): the pool is the spells on the stack the payer controls that match [filter], and
+     * each chosen spell is exiled the way "exile target spell" exiles one — removed from the stack
+     * without being countered, so it never resolves. Abilities on the stack are never in the pool.
+     * Wired for activated-ability costs only.
      */
     @SerialName("AtomExileFrom")
     @Serializable
@@ -434,6 +454,8 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
             require(destination == Zone.EXILE || zone == Zone.EXILE) {
                 "ExileFrom into $destination is wired only from EXILE, was from $zone"
             }
+            // A spell is controlled, not "in a player's stack": there is one stack to widen to.
+            require(zone != Zone.STACK || !anyPlayersZone) { "ExileFrom(STACK) is always the payer's spells" }
         }
 
         /** True when the cards really are exiled (the default), false for a processor-style move. */
@@ -442,6 +464,7 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
         override val selectionCount: Int get() = count
         override val description: String get() {
             if (!exiles) return movedDescription()
+            if (zone == Zone.STACK) return "exile ${quantify(count, "${filter.description} spell".trim())} you control"
             // A colour-only filter describes itself as "green"; off the battlefield it's a card.
             val noun = filter.description.let {
                 if (zone != Zone.BATTLEFIELD && !CARD_NOUN.containsMatchIn(it)) "$it card" else it

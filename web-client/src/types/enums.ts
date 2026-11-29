@@ -203,6 +203,7 @@ export enum Keyword {
   // ETB modification
   AMPLIFY = 'AMPLIFY',
   RIOT = 'RIOT',
+  UNLEASH = 'UNLEASH',
   READ_AHEAD = 'READ_AHEAD',
   // Defense
   DEFENDER = 'DEFENDER',
@@ -238,6 +239,7 @@ export enum Keyword {
   EVOKE = 'EVOKE',
   BESTOW = 'BESTOW',
   BLITZ = 'BLITZ',
+  DASH = 'DASH',
   MUTATE = 'MUTATE',
   PROTOTYPE = 'PROTOTYPE',
   EXPLOIT = 'EXPLOIT',
@@ -378,6 +380,7 @@ export const KeywordDisplayNames: Record<Keyword, string> = {
   [Keyword.BANDING]: 'Banding',
   [Keyword.AMPLIFY]: 'Amplify',
   [Keyword.RIOT]: 'Riot',
+  [Keyword.UNLEASH]: 'Unleash',
   [Keyword.READ_AHEAD]: 'Read ahead',
   [Keyword.DEFENDER]: 'Defender',
   [Keyword.INDESTRUCTIBLE]: 'Indestructible',
@@ -405,6 +408,7 @@ export const KeywordDisplayNames: Record<Keyword, string> = {
   [Keyword.EVOKE]: 'Evoke',
   [Keyword.BESTOW]: 'Bestow',
   [Keyword.BLITZ]: 'Blitz',
+  [Keyword.DASH]: 'Dash',
   [Keyword.MUTATE]: 'Mutate',
   [Keyword.PROTOTYPE]: 'Prototype',
   [Keyword.EXPLOIT]: 'Exploit',
@@ -637,6 +641,7 @@ export enum CounterType {
   LUCK = 'LUCK',
   CHORUS = 'CHORUS',
   DREAM = 'DREAM',
+  DESPAIR = 'DESPAIR',
   QUEST = 'QUEST',
   GROWTH = 'GROWTH',
   TIME = 'TIME',
@@ -696,6 +701,8 @@ export enum CounterType {
   SPORE = 'SPORE',
   STORAGE = 'STORAGE',
   HUNGER = 'HUNGER',
+  PETRIFICATION = 'PETRIFICATION',
+  PRESSURE = 'PRESSURE',
   AGE = 'AGE',
   SLIME = 'SLIME',
   OIL = 'OIL',
@@ -752,6 +759,10 @@ export enum CounterType {
   FEEDING = 'FEEDING',
   ISOLATION = 'ISOLATION',
   CRYSTAL = 'CRYSTAL',
+  MANIFESTATION = 'MANIFESTATION',
+  BLAZE = 'BLAZE',
+  FILIBUSTER = 'FILIBUSTER',
+  EYEBALL = 'EYEBALL',
 }
 
 export const CounterTypeDisplayNames: Record<CounterType, string> = {
@@ -813,6 +824,7 @@ export const CounterTypeDisplayNames: Record<CounterType, string> = {
   [CounterType.LUCK]: 'Luck',
   [CounterType.CHORUS]: 'Chorus',
   [CounterType.DREAM]: 'Dream',
+  [CounterType.DESPAIR]: 'Despair',
   [CounterType.QUEST]: 'Quest',
   [CounterType.GROWTH]: 'Growth',
   [CounterType.TIME]: 'Time',
@@ -870,6 +882,8 @@ export const CounterTypeDisplayNames: Record<CounterType, string> = {
   [CounterType.SPORE]: 'Spore',
   [CounterType.STORAGE]: 'Storage',
   [CounterType.HUNGER]: 'Hunger',
+  [CounterType.PETRIFICATION]: 'Petrification',
+  [CounterType.PRESSURE]: 'Pressure',
   [CounterType.AGE]: 'Age',
   [CounterType.SLIME]: 'Slime',
   [CounterType.OIL]: 'Oil',
@@ -926,6 +940,10 @@ export const CounterTypeDisplayNames: Record<CounterType, string> = {
   [CounterType.FEEDING]: 'Feeding',
   [CounterType.ISOLATION]: 'Isolation',
   [CounterType.CRYSTAL]: 'Crystal',
+  [CounterType.MANIFESTATION]: 'Manifestation',
+  [CounterType.BLAZE]: 'Blaze',
+  [CounterType.FILIBUSTER]: 'Filibuster',
+  [CounterType.EYEBALL]: 'Eyeball',
 }
 
 /**

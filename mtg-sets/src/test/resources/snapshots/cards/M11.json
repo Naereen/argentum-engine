@@ -916,6 +916,121 @@
     ]
 }
 
+// Elixir of Immortality
+{
+    "name": "Elixir of Immortality",
+    "manaCost": "{1}",
+    "typeLine": "Artifact",
+    "oracleText": "{2}, {T}: You gain 5 life. Shuffle this artifact and your graveyard into their owner's library.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Elixir of Immortality:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{2}"
+                            }
+                        },
+                        "CostTap"
+                    ]
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GainLife",
+                            "amount": {
+                                "type": "Fixed",
+                                "amount": 5
+                            }
+                        },
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromMultipleZones",
+                                "zones": [
+                                    "Battlefield",
+                                    "Graveyard"
+                                ],
+                                "player": "Each",
+                                "filter": {
+                                    "anyOf": [
+                                        {
+                                            "statePredicates": [
+                                                {
+                                                    "type": "StateAnd",
+                                                    "predicates": [
+                                                        "IsSource",
+                                                        {
+                                                            "type": "InZone",
+                                                            "zone": "Battlefield"
+                                                        }
+                                                    ]
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "statePredicates": [
+                                                {
+                                                    "type": "InZone",
+                                                    "zone": "Graveyard"
+                                                }
+                                            ],
+                                            "controllerPredicate": "OwnedByYou"
+                                        }
+                                    ]
+                                }
+                            },
+                            "storeAs": "gathered1"
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "gathered1",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Library",
+                                "placement": "Shuffled"
+                            }
+                        }
+                    ]
+                },
+                "descriptionOverride": "{2}, {T}: You gain 5 life. Shuffle this artifact and your graveyard into their owner's library."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "206",
+        "rarity": "UNCOMMON",
+        "artist": "Zoltan Boros & Gabor Szikszai",
+        "flavorText": "\"Bottled life. Not as tasty as I'm used to, rather stale, but it has the same effect.\"\n—Baron Sengir",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/9/99bd4740-9b1f-40a6-a14d-2c0d642b848b.jpg?1783941791",
+        "rulings": [
+            {
+                "date": "2011-09-22",
+                "text": "As the ability resolves, you’ll shuffle Elixir of Immortality into its owner’s library directly from the battlefield, if it’s still there."
+            },
+            {
+                "date": "2011-09-22",
+                "text": "If Elixir of Immortality is in your graveyard at the time the ability resolves, you’ll still wind up shuffling it into your library because you shuffle your entire graveyard into your library. If it’s anywhere else by that time, including in another player’s graveyard, it remains where it is and you shuffle just your graveyard into your library."
+            },
+            {
+                "date": "2011-09-22",
+                "text": "If you gain control of another player’s Elixir of Immortality and activate it, the Elixir of Immortality will be shuffled into its owner’s library and the cards in your graveyard will be shuffled into your library. You are considered to have shuffled each affected library (even if, as a shortcut, each player physically shuffles their own library)."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "Paying the activation cost of Elixir of Immortality’s ability doesn’t cause it to leave the battlefield. If you have a way to untap it, you can activate the ability multiple times in response to itself."
+            }
+        ]
+    },
+    "colorIdentityOverride": []
+}
+
 // Ember Hauler
 {
     "name": "Ember Hauler",
@@ -1332,6 +1447,60 @@
     },
     "colorIdentityOverride": [
         "GREEN"
+    ]
+}
+
+// Harbor Serpent
+{
+    "name": "Harbor Serpent",
+    "manaCost": "{4}{U}{U}",
+    "typeLine": "Creature — Serpent",
+    "oracleText": "Islandwalk (This creature can't be blocked as long as defending player controls an Island.)\nThis creature can't attack unless there are five or more Islands on the battlefield.",
+    "creatureStats": {
+        "power": 5,
+        "toughness": 5
+    },
+    "keywords": [
+        "ISLANDWALK"
+    ],
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "CantAttackUnless",
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "AggregateBattlefield",
+                        "player": "Each",
+                        "filter": "land Island"
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 5
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "56",
+        "artist": "Daarken",
+        "flavorText": "Like most giant monsters villagers worship as gods, it proves a fickle master.",
+        "imageUri": "https://cards.scryfall.io/normal/front/a/a/aa10b43f-eb63-4999-92a0-56826031b686.jpg?1783941826",
+        "rulings": [
+            {
+                "date": "2010-08-15",
+                "text": "Harbor Serpent's abilities care about lands with the land type Island, not necessarily lands named Island."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "The second ability checks how many Islands are on the battlefield (regardless of who controls them) only as attackers are declared. Once Harbor Serpent is declared as an attacker, it will continue to attack even if the number of Islands on the battlefield falls below five."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
     ]
 }
 
@@ -1887,6 +2056,92 @@
     ]
 }
 
+// Merfolk Spy
+{
+    "name": "Merfolk Spy",
+    "manaCost": "{U}",
+    "typeLine": "Creature — Merfolk Rogue",
+    "oracleText": "Islandwalk (This creature can't be blocked as long as defending player controls an Island.)\nWhenever this creature deals combat damage to a player, that player reveals a card at random from their hand.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "keywords": [
+        "ISLANDWALK"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Merfolk Spy:1",
+                "trigger": {
+                    "type": "DealsDamageEvent",
+                    "damageType": "DamageCombat",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "Any"
+                    }
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromZone",
+                                "zone": "Hand",
+                                "player": "TriggeringPlayer"
+                            },
+                            "storeAs": "gathered0"
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "gathered0",
+                            "selection": {
+                                "type": "Random",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                }
+                            },
+                            "storeSelected": "selected1"
+                        },
+                        {
+                            "type": "RevealCollection",
+                            "from": "selected1"
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "66",
+        "artist": "Matt Cavotta & Richard Whitters",
+        "imageUri": "https://cards.scryfall.io/normal/front/b/5/b5ae05cc-116b-4268-ba78-709aeff36ab1.jpg?1783941823",
+        "rulings": [
+            {
+                "date": "2010-08-15",
+                "text": "Islandwalk cares about lands with the land type Island, not necessarily lands named Island."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "The second ability triggers just once each time Merfolk Spy deals combat damage to a player, regardless of how much damage it deals."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "After the second ability resolves, the revealed card stops being revealed in its owner's hand."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "The next time Merfolk Spy deals combat damage to the same player, the card that's revealed at random may be the same card or may be a different card."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Mighty Leap
 {
     "name": "Mighty Leap",
@@ -2225,6 +2480,186 @@
         "artist": "James Paick",
         "flavorText": "The Multiverse is filled with limitless power just waiting for someone to reach out and seize it.",
         "imageUri": "https://cards.scryfall.io/normal/front/1/e/1e577638-a7ed-4bcc-90fb-0cffe87d5a28.jpg?1783941802"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
+// Quag Sickness
+{
+    "name": "Quag Sickness",
+    "manaCost": "{2}{B}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature gets -1/-1 for each Swamp you control.",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantDynamicStats",
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "AttachedTo"
+                },
+                "powerBonus": {
+                    "type": "Multiply",
+                    "amount": {
+                        "type": "AggregateBattlefield",
+                        "player": "You",
+                        "filter": "land Swamp"
+                    },
+                    "multiplier": -1
+                },
+                "toughnessBonus": {
+                    "type": "Multiply",
+                    "amount": {
+                        "type": "AggregateBattlefield",
+                        "player": "You",
+                        "filter": "land Swamp"
+                    },
+                    "multiplier": -1
+                }
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "111",
+        "artist": "Martina Pilcerova",
+        "flavorText": "The dread gases didn't kill Farbid. But as he lay in the muck, miserable and helpless, watching ghouls and rats advance on him, he wished they had.",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/1/21d56d13-b9de-44db-b235-4f7eea60f424.jpg?1783941812",
+        "rulings": [
+            {
+                "date": "2010-08-15",
+                "text": "This ability counts the number of Swamps controlled by Quag Sickness's controller, not the enchanted creature's controller (in case they're different players)."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "This bonus is not fixed; it changes as the number of Swamps you control changes."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "The ability cares about lands with the land type Swamp, not necessarily lands named Swamp."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
+}
+
+// Redirect
+{
+    "name": "Redirect",
+    "manaCost": "{U}{U}",
+    "typeLine": "Instant",
+    "oracleText": "You may choose new targets for target spell.",
+    "script": {
+        "spellEffect": {
+            "type": "ChangeTriggeringObjectTargets",
+            "spell": {
+                "type": "BoundVariable",
+                "name": "t0"
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": {},
+                    "zone": "Stack"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "71",
+        "rarity": "RARE",
+        "artist": "Izzy",
+        "flavorText": "\"Your strategy is marvelous. I've just made a few minor adjustments.\"\n—Veris, watcher of Indi Keep",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/0/60bae44b-c6f2-40bf-a427-aee5cfbdfea9.jpg?1783941822",
+        "rulings": [
+            {
+                "date": "2010-08-15",
+                "text": "You may change any number of the targets, including all of them or none of them. If, for one of the targets, you can't choose a new legal target, then it remains unchanged (even if the current target is illegal)."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "If the targeted spell is modal (that is, it says \"Choose one —\" or the like), you can't choose a different mode."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "If you cast Redirect targeting a spell that targets a spell on the stack (like Cancel does, for example), you can't change that spell's target to itself. You can, however, change that spell's target to Redirect. If you do, that spell won't resolve when it tries to resolve because Redirect will have left the stack by then."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "Redirect can target any spell, not just an instant or sorcery spell. For example, you could use it to change the target of an Aura spell. However, if the targeted spell has no targets (for example, if it's an instant or sorcery spell that doesn't specifically use the word \"target,\" or if it's a creature spell), Redirect won't have any effect on it."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
+// Reverberate
+{
+    "name": "Reverberate",
+    "manaCost": "{R}{R}",
+    "typeLine": "Instant",
+    "oracleText": "Copy target instant or sorcery spell. You may choose new targets for the copy.",
+    "script": {
+        "spellEffect": {
+            "type": "CopyTargetSpell",
+            "target": {
+                "type": "BoundVariable",
+                "name": "t0"
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "instant|sorcery",
+                    "zone": "Stack"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "155",
+        "rarity": "RARE",
+        "artist": "jD",
+        "flavorText": "\"I'm not indecisive. I just don't like to limit my options.\"\n—Maxti, pyromancer",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/d/dd435013-0ab9-42f4-985c-66ea2b3760e9.jpg?1783941802",
+        "rulings": [
+            {
+                "date": "2010-08-15",
+                "text": "Reverberate can target (and copy) any instant or sorcery spell, not just one with targets. It doesn't matter who controls it."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "The copy will have the same targets as the spell it's copying unless you choose new ones. You may change any number of the targets, including all of them or none of them. If, for one of the targets, you can't choose a new legal target, then it remains unchanged (even if the current target is illegal)."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "If the spell Reverberate copies is modal (that is, it says \"Choose one —\" or the like), the copy will have the same mode. You can't choose a different one."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "If the spell Reverberate copies has an X whose value was determined as it was cast (like Earthquake does), the copy has the same value of X."
+            },
+            {
+                "date": "2010-08-15",
+                "text": "You can't choose to pay any additional costs for the copy. However, effects based on any additional costs that were paid for the original spell are copied as though those same costs were paid for the copy too."
+            }
+        ]
     },
     "colorIdentityOverride": [
         "RED"
@@ -2571,6 +3006,79 @@
         "imageUri": "https://cards.scryfall.io/normal/front/3/7/37d0876b-5026-4a0a-bf2f-e831593643a7.jpg?1783941788"
     },
     "colorIdentityOverride": []
+}
+
+// Stormtide Leviathan
+{
+    "name": "Stormtide Leviathan",
+    "manaCost": "{5}{U}{U}{U}",
+    "typeLine": "Creature — Leviathan",
+    "oracleText": "Islandwalk (This creature can't be blocked as long as defending player controls an Island.)\nAll lands are Islands in addition to their other types.\nCreatures without flying or islandwalk can't attack.",
+    "creatureStats": {
+        "power": 8,
+        "toughness": 8
+    },
+    "keywords": [
+        "ISLANDWALK"
+    ],
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantAdditionalTypesToGroup",
+                "filter": {
+                    "baseFilter": "land"
+                },
+                "addSubtypes": [
+                    "Island"
+                ]
+            },
+            {
+                "type": "CantAttack",
+                "filter": {
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature",
+                            {
+                                "type": "NotKeyword",
+                                "keyword": "FLYING"
+                            },
+                            {
+                                "type": "NotKeyword",
+                                "keyword": "ISLANDWALK"
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "74",
+        "rarity": "RARE",
+        "artist": "Karl Kopinski",
+        "imageUri": "https://cards.scryfall.io/normal/front/0/e/0e7f3fb6-93ce-4bc9-8efd-11af5a46218f.jpg?1783941820",
+        "rulings": [
+            {
+                "date": "2014-07-18",
+                "text": "Stormtide Leviathan's second ability causes each land on the battlefield to have the land type Island. Each land thus has the ability \"{T}: Add {U}.\" Nothing else changes about those lands, including their names, other subtypes, other abilities, and whether they're legendary or basic."
+            },
+            {
+                "date": "2014-07-18",
+                "text": "If Stormtide Leviathan loses its abilities, all lands on the battlefield (including those that enter the battlefield later on) will still be Islands in addition to their other types and will still be able to tap to produce {U}. The way continuous effects work, Stormtide Leviathan's type-changing ability is applied before the effect that removes that ability is applied."
+            },
+            {
+                "date": "2014-07-18",
+                "text": "Stormtide Leviathan's third ability affects all creatures with neither flying nor islandwalk, regardless of who controls them. They can't attack any player or planeswalker."
+            },
+            {
+                "date": "2014-07-18",
+                "text": "Islandwalk cares about lands with the land type Island, not necessarily lands named Island."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
 }
 
 // Sun Titan

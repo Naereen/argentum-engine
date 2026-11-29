@@ -98,6 +98,14 @@ internal class CardProjector(
         // Handle face-down card masking
         // Opponents and spectators see modified stats but no card information
         // Controller sees real card info + morph cost (but not spectators)
+        // Exile gets no controller baseline (CR 708.5 — see Visibility): a card exiled face down
+        // by a plain rider (Pyxis of Pandemonium, Bottled Cloister) is hidden from its owner too,
+        // who sees it only through an effect that grants the look (foretell, a may-play or look
+        // grant). Without one the owner gets the same masked card as everyone else.
+        val ownerLocked = frame.isFaceDown && !isSpectator && zoneKey.zoneType == Zone.EXILE &&
+            frame.controllerId == viewingPlayerId &&
+            !visibility.isCardIdentityVisibleTo(state, zoneKey, entityId, viewingPlayerId, isSpectator)
+        if (ownerLocked) return hiddenExiledCard(frame, isRevealedToViewer = false)
         val managesEncounter = zoneKey.zoneType != Zone.EXILE &&
             state.otaria?.encounters?.containsKey(frame.controllerId) == true &&
             state.actorFor(frame.controllerId) == viewingPlayerId
@@ -619,6 +627,9 @@ internal class CardProjector(
             imageRotation = ((printedDef?.metadata?.imageRotation ?: 0) +
                 (if (container.has<FlippedComponent>()) 180 else 0)) % 360,
             activeEffects = cardEffects,
+            toughnessCombatDamage = if (onBattlefield && castFace == null) {
+                activeEffects.toughnessCombatDamage(state, entityId, frame.projectedState)
+            } else null,
             rulings = printedDef?.metadata?.rulings?.map {
                 ClientRuling(date = it.date, text = it.text)
             } ?: emptyList(),
@@ -866,7 +877,7 @@ internal class CardProjector(
             // are surfaced via the "type-change" active-effect badge in CardActiveEffectsProjector, not as a chosen-type label.
             creatureType = container.chosenSubtype() ?: frame.spellOnStack?.chosenCreatureType,
             // Get chosen color for "as enters, choose a color" permanents (e.g., Riptide Replicator)
-            color = container.chosenColor()?.displayName,
+            color = container.chosenColors().takeIf { it.isNotEmpty() }?.joinToString(" and ") { it.displayName },
             mode = chosenModeLabel(frame),
             // Get chosen card name for "as enters, choose a card name" permanents (e.g., Petrified Hamlet)
             cardName = container.chosenCardName(),

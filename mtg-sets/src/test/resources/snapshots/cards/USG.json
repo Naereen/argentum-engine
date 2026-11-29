@@ -3032,6 +3032,42 @@
     ]
 }
 
+// Heat Ray
+{
+    "name": "Heat Ray",
+    "manaCost": "{X}{R}",
+    "typeLine": "Instant",
+    "oracleText": "Heat Ray deals X damage to target creature.",
+    "script": {
+        "spellEffect": {
+            "type": "DealDamage",
+            "amount": "XValue",
+            "target": {
+                "type": "BoundVariable",
+                "name": "t0"
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "199",
+        "artist": "Brian Snõddy",
+        "flavorText": "It's not known whether the Thran built the device to forge their wonders or to defend them.",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/a/6a27f90e-d156-439c-b5e5-6d53bd510fe7.jpg"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Hollow Dogs
 {
     "name": "Hollow Dogs",
@@ -4589,6 +4625,70 @@
     ]
 }
 
+// Serra Avatar
+{
+    "name": "Serra Avatar",
+    "manaCost": "{4}{W}{W}{W}",
+    "typeLine": "Creature — Avatar",
+    "oracleText": "Serra Avatar's power and toughness are each equal to your life total.\nWhen Serra Avatar is put into a graveyard from anywhere, shuffle it into its owner's library.",
+    "creatureStats": {
+        "power": {
+            "type": "Dynamic",
+            "source": "YourLifeTotal"
+        },
+        "toughness": {
+            "type": "Dynamic",
+            "source": "YourLifeTotal"
+        }
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Serra Avatar:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Graveyard"
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "MoveToZone",
+                            "target": "Self",
+                            "destination": "Library",
+                            "fromZone": "Graveyard"
+                        },
+                        "ShuffleLibrary"
+                    ]
+                },
+                "activeZones": [
+                    "Graveyard"
+                ],
+                "descriptionOverride": "When Serra Avatar is put into a graveyard from anywhere, shuffle it into its owner's library."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "45",
+        "rarity": "RARE",
+        "artist": "Dermot Power",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/8/288b0976-78e8-4fbe-8607-2e55d8761d3e.jpg?1783946368",
+        "rulings": [
+            {
+                "date": "2022-12-08",
+                "text": "The ability that defines Serra Avatar's power and toughness works in all zones, not only the battlefield."
+            },
+            {
+                "date": "2022-12-08",
+                "text": "If Serra Avatar is no longer in your graveyard when its triggered ability resolves, you still shuffle your library."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Serra Zealot
 {
     "name": "Serra Zealot",
@@ -4719,6 +4819,67 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Shiv's Embrace
+{
+    "name": "Shiv's Embrace",
+    "manaCost": "{2}{R}{R}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature gets +2/+2 and has flying.\n{R}: Enchanted creature gets +1/+0 until end of turn.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Shiv's Embrace:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{R}"
+                    }
+                },
+                "effect": {
+                    "type": "ModifyStats",
+                    "powerModifier": {
+                        "type": "Fixed",
+                        "amount": 1
+                    },
+                    "toughnessModifier": {
+                        "type": "Fixed",
+                        "amount": 0
+                    },
+                    "target": "EnchantedCreature"
+                }
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "ModifyStats",
+                "powerBonus": 2,
+                "toughnessBonus": 2
+            },
+            {
+                "type": "GrantKeyword",
+                "keyword": "FLYING"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "216",
+        "rarity": "UNCOMMON",
+        "artist": "Bob Eggleton",
+        "flavorText": "\"Wear the foe's form to best it in battle. So sayeth the bey.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/7/c/7c9ba1a3-1de4-4771-b76a-89354bc799d3.jpg?1783946325"
+    },
+    "colorIdentityOverride": [
+        "RED"
     ]
 }
 

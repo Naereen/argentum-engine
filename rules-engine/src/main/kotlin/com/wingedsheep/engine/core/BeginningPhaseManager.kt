@@ -288,13 +288,17 @@ class BeginningPhaseManager(
             val selfUntapIds = mutableListOf<EntityId>()
 
             for (permanentId in projectedForSeedborn.getBattlefieldControlledBy(playerId)) {
+                // Read off projected statics (not the printed script), so one granted by an Aura
+                // (Urban Burgeoning's enchanted land) counts and one lost with all abilities doesn't.
+                if (projectedForSeedborn.getStaticAbilities(permanentId).any { it is UntapSelfDuringOtherUntapSteps }) {
+                    selfUntapIds.add(permanentId)
+                }
                 val cardDef = newState.getEntity(permanentId)?.faceUpCardDefinition(cardRegistry) ?: continue
                 for (ability in cardDef.script.staticAbilities) {
                     when (ability) {
                         is UntapDuringOtherUntapSteps ->
                             if (actsInStepOf(newState, ability.duringStepsOf, playerId, activePlayer)) untapAll = true
                         is UntapFilteredDuringOtherUntapSteps -> filteredUntapFilters.add(ability.filter)
-                        is UntapSelfDuringOtherUntapSteps -> selfUntapIds.add(permanentId)
                         else -> {}
                     }
                 }
@@ -573,6 +577,7 @@ class BeginningPhaseManager(
         is StatePredicate.BlockPairedWithEntityThisTurn -> false
         is StatePredicate.BlockPairedWithMatchingThisTurn -> false
         is StatePredicate.IsBlockingEntity -> false
+        is StatePredicate.IsPairedWith -> false
         // Reference-relative identity; untap filtering carries no references.
         is StatePredicate.IsEntity -> false
         // Untap candidates are battlefield permanents, so back face up is the whole CR 701.27g test.
@@ -720,6 +725,7 @@ class BeginningPhaseManager(
         StatePredicate.HasSingleTarget -> true
         is StatePredicate.AttachedToCardType -> true
         is StatePredicate.AttachedTo -> true
+        is StatePredicate.HasAttached -> true
         is StatePredicate.ControllerMeets -> true
         is StatePredicate.IsEnchantedByAura -> true
     }

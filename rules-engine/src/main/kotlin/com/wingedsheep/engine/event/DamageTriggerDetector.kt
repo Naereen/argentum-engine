@@ -60,7 +60,7 @@ class DamageTriggerDetector(
             // Only the recipient form ("is dealt damage") here; the per-source form ("a source
             // deals damage to this") is handled, dead or alive, by detectDamagedBySourceTriggers.
             if (trigger is EventPattern.DamageReceivedEvent && trigger.source == null &&
-                ability.binding == TriggerBinding.SELF
+                ability.binding == TriggerBinding.SELF && matcher.matchesDamageType(trigger.damageType, event)
             ) {
                 triggers.add(
                     PendingTrigger(
@@ -198,6 +198,7 @@ class DamageTriggerDetector(
             val trigger = ability.trigger
             if (trigger !is EventPattern.DamageReceivedEvent || ability.binding != TriggerBinding.SELF) continue
             val sourceFilter = trigger.source ?: continue
+            if (!matcher.matchesDamageType(trigger.damageType, event)) continue
             // "A source" asks nothing of the source, so it needn't still exist (a token that
             // dealt the damage and died to the same combat exchange has ceased to exist).
             if (sourceFilter != GameObjectFilter.Any && (state.getEntity(sourceId) == null ||
@@ -251,7 +252,7 @@ class DamageTriggerDetector(
                 if (trigger is EventPattern.DealsDamageEvent &&
                     trigger.recipient == Recipient.You &&
                     ability.binding == TriggerBinding.ANY &&
-                    matchesDamageType(trigger.damageType, event) &&
+                    matcher.matchesDamageType(trigger.damageType, event) &&
                     matcher.matchesDamageSourceFilter(
                         trigger.sourceFilter, event, state, entry.controllerId, entry.entityId
                     )) {
@@ -274,12 +275,6 @@ class DamageTriggerDetector(
             }
         }
     }
-
-    /** Combat/noncombat gate for a [EventPattern.DealsDamageEvent]; [DamageType.Any] matches both. */
-    private fun matchesDamageType(damageType: DamageType, event: DamageDealtEvent): Boolean =
-        damageType == DamageType.Any ||
-            (damageType == DamageType.Combat && event.isCombatDamage) ||
-            (damageType == DamageType.NonCombat && !event.isCombatDamage)
 
     /**
      * Detect general damage observer triggers (DealsDamageEvent with ANY binding)
@@ -370,13 +365,29 @@ class DamageTriggerDetector(
         if (trigger !is EventPattern.DealsDamageEvent || ability.binding != TriggerBinding.ANY) return
         // Batch ("one or more") observers fire once per event batch, not once per
         // damage event — handled by detectDamageObserverBatchTriggers.
-        if (trigger.batch) return
+        if (trigger.batch || trigger.perInstruction) return
         if (!matcher.matchesDealsDamageTrigger(trigger, event, state, controllerId, sourceId)) return
         // When the trigger has a sourceFilter (e.g., "creature you control deals
         // combat damage"), the triggering entity is the damage SOURCE (the creature),
         // not the damage recipient. This allows effects like "exile it" to reference
         // the creature that dealt damage.
-        val context = if (trigger.sourceFilter != null && event.sourceId != null) {
+        triggers.add(
+            PendingTrigger(
+                ability = ability,
+                sourceId = sourceId,
+                sourceName = sourceName,
+                controllerId = controllerId,
+                triggerContext = observerContext(trigger, event, state)
+            )
+        )
+    }
+
+    private fun observerContext(
+        trigger: EventPattern.DealsDamageEvent,
+        event: DamageDealtEvent,
+        state: GameState
+    ): TriggerContext {
+        return if (trigger.sourceFilter != null && event.sourceId != null) {
             // The triggering entity is the damage SOURCE (e.g. "a source you
             // control deals damage… exile it"). Still carry the recipient creature's
             // toughness so "equal to that creature's toughness" payoffs (Taii Wakeen)
@@ -398,15 +409,6 @@ class DamageTriggerDetector(
         } else {
             TriggerContext.fromEvent(event)
         }
-        triggers.add(
-            PendingTrigger(
-                ability = ability,
-                sourceId = sourceId,
-                sourceName = sourceName,
-                controllerId = controllerId,
-                triggerContext = context
-            )
-        )
     }
 
     /**
@@ -421,6 +423,10 @@ class DamageTriggerDetector(
      * (damageType / recipient / sourceFilter / requireExcess) are evaluated per damage event via
      * the canonical [TriggerMatcher.matchesDealsDamageTrigger]; one matching event suffices.
      *
+     * Per-instruction observers (`DealsDamageEvent(perInstruction = true)`, Blaze Commando) fold
+     * here too, once per (damage source, damage instruction) — the instructions read off
+     * [DamageDealtEvent.continuesInstruction] in event order.
+     *
      * `triggeringEntityId` is the first matching recipient — batch triggers don't dispatch per
      * recipient, so cards needing per-recipient context use the singular (non-batch) trigger.
      */
@@ -432,10 +438,38 @@ class DamageTriggerDetector(
     ) {
         val damageEvents = events.filterIsInstance<DamageDealtEvent>()
         if (damageEvents.isEmpty()) return
+        // The damage instruction each event belongs to: a new one opens at every event that
+        // doesn't continue the one before it.
+        val instructions by lazy {
+            var ordinal = -1
+            damageEvents.map { if (!it.continuesInstruction || ordinal < 0) ++ordinal; ordinal }
+        }
 
         for (entry in index.damageObservers) {
             for (ability in entry.abilities) {
                 val trigger = ability.trigger
+                if (trigger is EventPattern.DealsDamageEvent && trigger.perInstruction &&
+                    ability.binding == TriggerBinding.ANY && isGeneralDamageObserver(ability)
+                ) {
+                    // Once per (source, instruction): the instruction's first matching event.
+                    val fired = mutableSetOf<Pair<com.wingedsheep.sdk.model.EntityId?, Int>>()
+                    damageEvents.forEachIndexed { i, event ->
+                        val key = event.sourceId to instructions[i]
+                        if (key in fired) return@forEachIndexed
+                        if (!matcher.matchesDealsDamageTrigger(trigger, event, state, entry.controllerId, entry.entityId)) return@forEachIndexed
+                        fired += key
+                        triggers.add(
+                            PendingTrigger(
+                                ability = ability,
+                                sourceId = entry.entityId,
+                                sourceName = entry.cardComponent.name,
+                                controllerId = entry.controllerId,
+                                triggerContext = observerContext(trigger, event, state)
+                            )
+                        )
+                    }
+                    continue
+                }
                 if (trigger !is EventPattern.DealsDamageEvent || !trigger.batch) continue
                 if (ability.binding != TriggerBinding.ANY) continue
                 if (!isGeneralDamageObserver(ability)) continue
@@ -460,52 +494,35 @@ class DamageTriggerDetector(
 
     /**
      * Detect "whenever a [subtype] deals combat damage to a player" triggers.
-     * Uses pre-indexed subtype damage observers instead of scanning all battlefield permanents.
+     * Uses pre-indexed subtype damage observers instead of scanning all battlefield permanents;
+     * each is matched and bound exactly as [detectDamageObserverTriggers] would.
      */
     fun detectSubtypeDamageToPlayerTriggers(
         state: GameState,
         event: DamageDealtEvent,
         triggers: MutableList<PendingTrigger>,
-        projected: ProjectedState,
         index: TriggerIndex
     ) {
-        val damageSourceId = event.sourceId ?: return
-        val damagedPlayerId = event.targetId
-
-        // Verify the damage source is a creature (face-down creatures have no subtypes)
-        val sourceContainer = state.getEntity(damageSourceId) ?: return
-        val sourceCard = sourceContainer.get<CardComponent>() ?: return
-        if (!sourceCard.typeLine.isCreature) return
-        if (sourceContainer.has<FaceDownComponent>()) return
-
+        if (event.sourceId == null) return
         for (entry in index.subtypeDamageObservers) {
             for (ability in entry.abilities) {
-                val trigger = ability.trigger
-                if (trigger is EventPattern.DealsDamageEvent &&
-                    trigger.damageType == DamageType.Combat &&
-                    trigger.recipient == Recipient.AnyPlayer &&
-                    trigger.sourceFilter != null) {
-                    // Check if the sourceFilter has a subtype requirement
-                    val filter = trigger.sourceFilter
-                    val subtypeValue = if (filter is GameObjectFilter) matcher.extractSubtypeFromFilter(filter) else null
-                    if (subtypeValue != null && projected.hasSubtype(damageSourceId, subtypeValue)) {
-                        triggers.add(
-                            PendingTrigger(
-                                ability = ability,
-                                sourceId = entry.entityId,
-                                sourceName = entry.cardComponent.name,
-                                controllerId = entry.controllerId,
-                                triggerContext = TriggerContext(
-                                    triggeringEntityId = damagedPlayerId,
-                                    damageSourceId = damageSourceId,
-                                    damageRecipientId = damagedPlayerId,
-                                    damageSourceControllerId = event.sourceLastKnown?.controllerId,
-                                    damageAmount = event.amount
-                                )
-                            )
-                        )
-                    }
-                }
+                // Only this bucket's own observers: the entity's other damage triggers belong to
+                // the general / to-you paths, which would otherwise fire them a second time.
+                val trigger = ability.trigger as? EventPattern.DealsDamageEvent ?: continue
+                if (damageObserverBucket(trigger) != DamageObserverBucket.SubtypeToPlayer) continue
+                // Matched like every other observer: the full source filter (subtype, "you
+                // control", last-known info for a source that died in the exchange), the damage
+                // source as the triggering entity — "put a +1/+1 counter on it" (Rakish Heir) —
+                // and the damaged player as the triggering player (Boggart Mob's "that player").
+                matchDamageObserver(
+                    state = state,
+                    event = event,
+                    triggers = triggers,
+                    ability = ability,
+                    sourceId = entry.entityId,
+                    sourceName = entry.cardComponent.name,
+                    controllerId = entry.controllerId
+                )
             }
         }
     }

@@ -317,8 +317,8 @@ export function TournamentOverlay({
             <tr>
               <th className={styles.standingsTh}>#</th>
               <th className={styles.standingsThLeft}>{t('tournamentUi.player')}</th>
-              <th className={styles.standingsTh}>{t('tournamentUi.record')}</th>
-              <th className={styles.standingsTh}>{t('tournamentUi.pointsShort')}</th>
+              <th className={styles.standingsTh} title="Match record: wins–losses–draws">{t('tournamentUi.record')}</th>
+              <th className={styles.standingsTh} title="Games won–lost across all matches, and game win rate">{t('tournamentUi.pointsShort')}</th>
               <th className={styles.standingsTh} title={t('tournamentUi.gameWinRate')}>GWR</th>
               {isWaitingForReady && <th className={styles.standingsTh}>{t('tournamentUi.ready')}</th>}
             </tr>
@@ -385,10 +385,19 @@ export function TournamentOverlay({
                     {'-'}
                     <span className={styles.standingsDraws}>{standing.draws}</span>
                   </td>
-                  <td className={`${styles.standingsTd} ${styles.standingsPoints}`}>{standing.points}</td>
-                  <td className={`${styles.standingsTd} ${styles.standingsGwr}`}>
-                    {totalGames > 0 ? `${winRate}%` : '-'}
+                  <td className={`${styles.standingsTd} ${styles.standingsRecord}`}>
+                    {totalGames > 0 ? (
+                      <>
+                        <span className={styles.standingsWins}>{gamesWon}</span>
+                        {'-'}
+                        <span className={styles.standingsLosses}>{gamesLost}</span>
+                        <span className={styles.standingsGwr}>{` ${winRate}%`}</span>
+                      </>
+                    ) : (
+                      <span className={styles.standingsDraws}>-</span>
+                    )}
                   </td>
+                  <td className={`${styles.standingsTd} ${styles.standingsPoints}`}>{standing.points}</td>
                   {isWaitingForReady && (
                     <td className={styles.standingsTd} style={{ color: isReady ? 'var(--color-success-light)' : 'var(--text-disabled)' }}>
                       {standing.isConnected ? (isReady ? '✓' : '···') : '-'}

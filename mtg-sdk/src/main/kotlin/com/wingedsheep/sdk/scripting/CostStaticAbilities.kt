@@ -22,6 +22,13 @@ import kotlinx.serialization.Serializable
  * @property target Which spells/costs the modifier applies to.
  * @property modification How the cost is changed (reduce/increase, generic/colored, fixed/dynamic).
  * @property gating Optional extra restriction (e.g. only the first matching spell each turn).
+ * @property castUsing Scopes the modifier to casts that pay this keyword's alternative cost
+ *   (CR 118.9) — "Dash costs you pay cost {2} less" is `castUsing = Keyword.DASH` (Warbringer).
+ *   The modifier then never touches the same spell cast for its mana cost or another alternative
+ *   cost. `null` (default) applies whichever cost the cast pays. Honoured for [Keyword.DASH],
+ *   [Keyword.BLITZ] and [Keyword.FLASHBACK]; it's an axis rather than a [CostGating] because a
+ *   gate decides *whether* a matching spell is discounted from game state, while this names which
+ *   of the spell's costs the text modifies — so it composes with any gate.
  *
  * A [ProjectedStaticAbility], so a [GrantStaticAbility] can hand it to other permanents — Jubilant
  * Skybonder's "creatures you control with flying have 'Spells your opponents cast that target this
@@ -36,12 +43,34 @@ data class ModifySpellCost(
     val gating: CostGating = CostGating.None,
     /** Optional additional life payment elected once per instance while announcing the spell. */
     val optionalLifePayment: Int? = null,
+    val castUsing: com.wingedsheep.sdk.core.Keyword? = null,
 ) : ProjectedStaticAbility {
-    init { require(optionalLifePayment == null || optionalLifePayment > 0) }
+    init {
+        require(optionalLifePayment == null || optionalLifePayment > 0)
+        require(castUsing == null || castUsing in CAST_USING_KEYWORDS) {
+            "castUsing must be one of $CAST_USING_KEYWORDS, was $castUsing"
+        }
+        require(castUsing == null || target !is SpellCostTarget.FaceDownYouCast && target != SpellCostTarget.MorphActivation) {
+            "castUsing scopes a spell's alternative cost; face-down and morph costs have none"
+        }
+        require(castUsing == null || optionalLifePayment == null && modification !is CostModification.IncreaseLife) {
+            "castUsing scopes the mana of an alternative cost; life payments aren't priced per cast mode"
+        }
+    }
+
+    companion object {
+        /** The alternative-cost keywords the engine prices a [castUsing] modifier against. */
+        val CAST_USING_KEYWORDS: Set<com.wingedsheep.sdk.core.Keyword> = setOf(
+            com.wingedsheep.sdk.core.Keyword.DASH,
+            com.wingedsheep.sdk.core.Keyword.BLITZ,
+            com.wingedsheep.sdk.core.Keyword.FLASHBACK,
+        )
+    }
 
     override val description: String = buildDescription()
 
     private fun buildDescription(): String {
+        castUsing?.let { return describeCastUsing(it) }
         // Only the Nth-of-type gate rephrases the subject as a single spell ("The second spell ...").
         // A conditional (OnlyIf) gate leaves the subject plural and tacks the condition on at the end.
         val nthGating = gating as? CostGating.NthOfTypePerTurn
@@ -56,7 +85,7 @@ data class ModifySpellCost(
             is SpellCostTarget.OpponentsCast -> "${filterAdjective(target.filter)}$noun your opponents cast"
             is SpellCostTarget.PlayerCasts -> "${filterAdjective(target.filter)}$noun ${target.player.description} casts"
             is SpellCostTarget.OpponentsCastTargeting ->
-                "Spells your opponents cast that target ${target.targetFilter.description}"
+                "Spells your opponents cast that target " + describeTargeting(target)
             is SpellCostTarget.OpponentsCastFromZones ->
                 "Spells your opponents cast from ${describeZones(target.zones)}"
             is SpellCostTarget.YouCastFromZones ->
@@ -76,7 +105,7 @@ data class ModifySpellCost(
             is CostModification.IncreaseGenericBy ->
                 "cost {X} more to cast, where X is ${fromCasterPerspective(modification.source.description)}"
             is CostModification.IncreaseColored -> "cost ${modification.symbols} more to cast"
-            is CostModification.IncreaseColoredPerUnit ->
+            is CostModification.IncreaseManaPerUnit ->
                 "cost ${modification.symbols} more to cast for each ${modification.countSource.description}"
             is CostModification.IncreaseGenericPerOtherSpellThisTurn ->
                 "cost {${modification.amountPerSpell}} more to cast for each other spell that player has cast this turn"
@@ -120,6 +149,40 @@ data class ModifySpellCost(
                     .replace("your ", "its controller's ")
             else -> sourceDescription
         }
+
+    // "Dash costs you pay cost {2} less" — the alternative cost is the subject, paid by the caster.
+    private fun describeCastUsing(keyword: com.wingedsheep.sdk.core.Keyword): String {
+        val payer = when (target) {
+            SpellCostTarget.SelfCast, is SpellCostTarget.YouCast, is SpellCostTarget.YouCastFromZones -> "you pay"
+            is SpellCostTarget.OpponentsCast, is SpellCostTarget.OpponentsCastTargeting,
+            is SpellCostTarget.OpponentsCastFromZones -> "your opponents pay"
+            is SpellCostTarget.PlayerCasts -> "${target.player.description} pays"
+            else -> "players pay"
+        }
+        val change = when (val m = modification) {
+            is CostModification.ReduceGeneric -> "{${m.amount}} less"
+            is CostModification.IncreaseGeneric -> "{${m.amount}} more"
+            is CostModification.ReduceColored -> "${m.symbols} less"
+            is CostModification.IncreaseColored -> "${m.symbols} more"
+            is CostModification.ReduceGenericBy -> "{X} less, where X is ${m.source.description}"
+            is CostModification.IncreaseGenericBy -> "{X} more, where X is ${m.source.description}"
+            else -> "a modified amount"
+        }
+        val conditionSuffix = (gating as? CostGating.OnlyIf)?.let { " ${it.condition.description}" } ?: ""
+        return "${keyword.displayName} costs $payer cost $change$conditionSuffix"
+    }
+
+    // "that target you or a permanent you control": with a player alongside, a battlefield group
+    // reads as one member ("a permanent you control"), as Oracle prints it.
+    private fun describeTargeting(target: SpellCostTarget.OpponentsCastTargeting): String {
+        val player = target.targetPlayer ?: return target.targetFilter.description
+        val group = target.targetFilter
+        val member = if (group.scope is com.wingedsheep.sdk.scripting.filters.unified.Scope.Battlefield) {
+            val noun = group.baseFilter.singularPermanentDescription
+            (if (noun.first().lowercaseChar() in "aeiou") "an " else "a ") + noun
+        } else group.description
+        return "${player.description} or $member"
+    }
 
     // A filter that narrows nothing (e.g. GameObjectFilter.Any) describes itself as "card", which
     // reads wrong as an adjective ("the second card spell you cast"). Emit no adjective in that case
@@ -249,7 +312,7 @@ sealed interface SpellCostTarget {
 
     /**
      * Spells opponents of the source's controller cast that target one or more
-     * permanents matching [targetFilter] relative to the source.
+     * permanents matching [targetFilter] relative to the source, or the player [targetPlayer] names.
      *
      * The filter is a [GroupFilter] so callers can express:
      *   - `GroupFilter.source()` — "this permanent" (Terror of the Peaks, Sphinx of New Prahv, ...)
@@ -257,13 +320,23 @@ sealed interface SpellCostTarget {
      *   - `GroupFilter(GameObjectFilter.Creature.youControl().withKeyword(Keyword.FLYING))`
      *     — "flying creatures you control" (Jubilant Skybonder)
      *
+     * [targetPlayer] widens the match to a player target: "spells your opponents cast that target
+     * **you** or a permanent you control" (Monastery Siege) is `targetPlayer = Player.You` over
+     * `GroupFilter.AllPermanentsYouControl`. It is read relative to the source — [Player.You] is the
+     * source's controller, [Player.EnchantedPlayer] / [Player.ChosenPlayer] / [Player.ChosenOpponent]
+     * the player the source names. Still once per spell, however many matching targets it has.
+     * `null` (default) matches permanents only.
+     *
      * Pair with [CostModification.IncreaseGeneric] for "{N} more" cards (Sphinx of New Prahv,
      * Boreal Elemental, Charix, ...) or [CostModification.IncreaseLife] for "N life to cast"
      * (Terror of the Peaks).
      */
     @SerialName("OpponentsCastTargeting")
     @Serializable
-    data class OpponentsCastTargeting(val targetFilter: GroupFilter) : SpellCostTarget {
+    data class OpponentsCastTargeting(
+        val targetFilter: GroupFilter,
+        val targetPlayer: Player? = null,
+    ) : SpellCostTarget {
         override fun applyTextReplacement(replacer: TextReplacer): SpellCostTarget {
             val newFilter = targetFilter.applyTextReplacement(replacer)
             return if (newFilter !== targetFilter) copy(targetFilter = newFilter) else this
@@ -428,19 +501,22 @@ sealed interface CostModification {
     data class IncreaseColored(val symbols: String) : CostModification
 
     /**
-     * Add [symbols] to the cost once per unit of [countSource] — the tax mirror of
-     * [ReduceColoredPerUnit], reading the same [CostReductionSource] vocabulary.
+     * Add [symbols] — generic and colored alike — to the cost once per unit of [countSource]: the
+     * per-unit tax, reading the same [CostReductionSource] vocabulary as [ReduceColoredPerUnit].
      *
-     * Used for Officious Interrogation ("This spell costs {W}{U} more to cast for each target
-     * beyond the first") as
-     * `IncreaseColoredPerUnit("{W}{U}", CostReductionSource.ChosenTargets(beyond = 1))`.
+     * Used for strive and its kin, whose printed tax is one mana cost per target beyond the first:
+     * Officious Interrogation ("{W}{U} more ... for each target beyond the first") as
+     * `IncreaseManaPerUnit("{W}{U}", CostReductionSource.ChosenTargets(beyond = 1))`, Ajani's
+     * Presence ("{2}{W} more ...") as `IncreaseManaPerUnit("{2}{W}", ...)`. The generic part of
+     * [symbols] adds to the generic total and each colored symbol is appended, so one modifier
+     * carries the whole printed tax (a purely generic one still reads as [IncreaseGenericBy]).
      *
      * Unlike the reduction side there is no overflow question: added symbols always land, so a
-     * count of N simply appends N copies of [symbols].
+     * count of N simply adds N copies of [symbols].
      */
-    @SerialName("IncreaseColoredPerUnit")
+    @SerialName("IncreaseManaPerUnit")
     @Serializable
-    data class IncreaseColoredPerUnit(
+    data class IncreaseManaPerUnit(
         val symbols: String,
         val countSource: CostReductionSource,
     ) : CostModification
@@ -695,16 +771,25 @@ sealed interface CostReductionSource {
      * targets are chosen, affordability prices the cheapest reachable count — the most distinct
      * legal targets under a reduction, the fewest the spell requires under an increase.
      *
+     * [filter] narrows the count to the targets that match it — "for each creature it targets"
+     * (Battlefield Thaumaturge: `ChosenTargets(filter = GameObjectFilter.Creature.onBattlefield())`,
+     * since a creature card in a graveyard is not a creature). On a battlefield modifier it is
+     * evaluated relative to that permanent, like [FixedIfAnyTargetMatches]'s. Null counts every
+     * target.
+     *
      * Pair with [CostModification.ReduceGenericBy] / [CostModification.IncreaseGenericBy] for a
-     * generic amount per target and with [CostModification.IncreaseColoredPerUnit] for a colored one.
+     * generic amount per target and with [CostModification.IncreaseManaPerUnit] for a colored one.
      */
     @SerialName("ChosenTargets")
     @Serializable
-    data class ChosenTargets(val beyond: Int = 0) : CostReductionSource {
-        override val description: String = when (beyond) {
-            0 -> "each target"
-            1 -> "each target beyond the first"
-            else -> "each target beyond the first $beyond"
+    data class ChosenTargets(val beyond: Int = 0, val filter: GameObjectFilter? = null) : CostReductionSource {
+        override val description: String = run {
+            val each = filter?.let { "each ${it.description} it targets" } ?: "each target"
+            when (beyond) {
+                0 -> each
+                1 -> "$each beyond the first"
+                else -> "$each beyond the first $beyond"
+            }
         }
     }
 

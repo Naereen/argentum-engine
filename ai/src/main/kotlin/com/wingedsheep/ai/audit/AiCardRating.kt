@@ -16,9 +16,11 @@ import com.wingedsheep.ai.engine.knowledge.VehicleBody
 import com.wingedsheep.ai.engine.knowledge.Speed
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.CounterType
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.scripting.CanBlockAdditionalForCreatureGroup
 import com.wingedsheep.sdk.scripting.EntersWithCounters
+import com.wingedsheep.sdk.scripting.GrantDynamicStats
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
 
 /**
@@ -120,9 +122,13 @@ object AiCardRating {
 
     private fun board(card: CardDefinition, intent: CardIntent): Board {
         val type = card.typeLine
+        // A non-creature's printed exalted is paid on top of what the permanent is (a creature's is
+        // in its keyword body below) — [BoardPresence.permanentValue].
+        val exalted = if (Keyword.EXALTED in card.keywords) Part("Exalted", BoardPresence.EXALTED_INSTANCE_VALUE) else null
         if (type.isLand) {
+            val parts = listOfNotNull(Part("Untapped land", BoardPresence.LAND_UNTAPPED), exalted)
             return Board(
-                BoardKind.LAND, BoardPresence.LAND_UNTAPPED, listOf(Part("Untapped land", BoardPresence.LAND_UNTAPPED)),
+                BoardKind.LAND, parts.sumOf { it.value }, parts,
                 "Every land is worth the same on the battlefield; a tapped one a little less.",
             )
         }
@@ -146,7 +152,12 @@ object AiCardRating {
                 }
             val power = card.creatureStats?.basePower?.plus(entryCounters)
             val toughness = card.creatureStats?.baseToughness?.plus(entryCounters)
-            if (power == null || toughness == null) {
+            // "This creature gets +X/+X, where X is …" (Nighthowler, Eidolon of Countless Battles — a
+            // printed 0/0): the body is the bonus, known only in play, where the evaluator reads
+            // projected P/T. A self-penalty keeps the printed body as its ceiling.
+            val growsInPlay = card.script.staticAbilities.filterIsInstance<GrantDynamicStats>()
+                .any { it.filter.scope == Scope.Self && !CardIntentAnalyzer.isStatPenalty(it) }
+            if (power == null || toughness == null || growsInPlay) {
                 return Board(
                     BoardKind.VARIABLE_CREATURE, null, emptyList(),
                     "Its power and toughness are only known in play, so the AI prices it from the live numbers.",
@@ -195,6 +206,10 @@ object AiCardRating {
                     val v = body(power, toughness, setOf(UntargetableByRules.keyword(static.quality))) - base
                     if (v != 0.0) add(Part("Can't be targeted by ${static.quality.description}", v))
                 }
+                // … or a battlefield lock on itself ("… of black or red spells your opponents control").
+                if (card.script.staticAbilities.any(BoardPresence::isSelfTargetLock)) {
+                    add(Part("Can't be targeted by some opponents' spells", BoardPresence.SELF_TARGET_LOCK_VALUE))
+                }
             }
             return Board(
                 BoardKind.CREATURE, parts.sumOf { it.value }, parts,
@@ -223,7 +238,7 @@ object AiCardRating {
             VehicleBody.CREWABLE_SHARE * BoardPresence.creatureBodyValue(
                 vehicleP, vehicleT, card.keywords.mapTo(HashSet()) { it.name }, diminishingReturns = true,
             )
-        val parts = if (vehicle != null) {
+        val readParts = if (vehicle != null) {
             val ability = (prior - CardIntent.UNKNOWN.staticPriorValue).coerceAtLeast(0.0)
             listOfNotNull(
                 Part("Vehicle body ($vehicleP/$vehicleT, crew $crew)", vehicle,
@@ -235,6 +250,7 @@ object AiCardRating {
         } else {
             listOf(Part(if (type.isAura) "Attached Aura floor" else "Planeswalker floor", floor))
         }
+        val parts = readParts + listOfNotNull(exalted)
         val rule = when {
             CardType.PLANESWALKER in type.cardTypes ->
                 "In play it scales with loyalty: about ${BoardPresence.LOYALTY_VALUE} per counter."
@@ -322,17 +338,23 @@ object AiCardRating {
         IntentTag.DAMAGE_AMPLIFIER to "Amplifies damage from our sources",
         IntentTag.DAMAGE_TO_PLAYERS to "Damages or drains players",
         IntentTag.TRIGGER_LOCK to "Locks out enter/dies triggers",
+        IntentTag.ACTIVATION_LOCK to "Locks out activated abilities",
         IntentTag.COUNTER_LOCK to "Stops counters being put on players or permanents",
         IntentTag.LIFEGAIN_LOCK to "Locks out opponents' life gain",
+        IntentTag.DRAW_LOCK to "Caps opponents' card draw",
+        IntentTag.CAST_CAP to "Caps how many spells opponents cast each turn",
         IntentTag.TOKEN_THEFT to "Takes opponents' tokens",
         IntentTag.DISCARD_SHIELD to "Keeps cards an effect discards",
         IntentTag.GAME_WIN to "Wins the game outright",
         IntentTag.EXTRA_TURN to "Takes an extra turn",
+        IntentTag.TURN_CONTROL to "Controls an opponent's next turn",
         IntentTag.FREE_SPELL to "Casts spells for free",
+        IntentTag.HIDDEN_INFO to "Shows hidden information",
+        IntentTag.OFF_TURN_PLAY to "Plays on opponents' turns",
         IntentTag.SPELL_TAX to "Taxes opponents' spells",
         IntentTag.OWN_SPELL_TAX to "Taxes its controller's own spells",
         IntentTag.COMBAT_RESTRICTION to "Combat restriction",
-        IntentTag.EXTRA_BLOCKING to "Blocks additional creatures",
+        IntentTag.EXTRA_BLOCKING to "Blocks more attackers",
     )
 
     private val SPEED_LABEL = mapOf(

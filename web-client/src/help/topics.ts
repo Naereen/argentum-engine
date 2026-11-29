@@ -365,11 +365,11 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     section: 'modes',
     title: 'Cards: Bring a deck',
     summary:
-      'Play a deck you built or pasted. Optionally restrict everyone to a constructed format — Standard, Pioneer, Modern, Pauper, Legacy, Vintage, Commander, Brawl, Standard Brawl, Premodern, Highlander or Canadian Highlander.',
+      'Play a deck you built or pasted. Optionally restrict everyone to a constructed format — Standard, Pioneer, Modern, Pauper, Legacy, Vintage, Commander, Brawl, Standard Brawl, Premodern, Highlander, Canadian Highlander or Primordial.',
     body: [
       { kind: 'p', text: '“No restriction” lets any legal-in-the-engine card in. The restriction is checked when a deck is submitted, not when it is built.' },
     ],
-    related: ['deckbuilder', 'highlander'],
+    related: ['deckbuilder', 'highlander', 'primordial'],
   },
   {
     id: 'highlander',
@@ -395,6 +395,33 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     ],
     related: ['cards-bring-a-deck', 'deck-legality', 'matchmaking'],
     links: [{ label: 'Canadian Highlander points list', href: 'https://www.canadianhighlander.ca/points-list/' }],
+  },
+  {
+    id: 'primordial',
+    section: 'modes',
+    title: 'Primordial',
+    summary:
+      'A set-based constructed format: 40-card decks from a single block or standalone set, with exactly two rares or mythics and exactly six uncommons. 1v1 at 20 life.',
+    body: [
+      { kind: 'p', text: 'Primordial is a deck-legality choice, like Highlander: pick it as the format in the deckbuilder, as the restriction under Cards → Bring a deck, or as the Constructed format in matchmaking. The game plays like any 1v1 constructed game.' },
+      {
+        kind: 'table',
+        head: ['', 'Rule'],
+        rows: [
+          ['Deck size', 'At least 40'],
+          ['Card pool', 'One block (Zendikar block: Zendikar, Worldwake, Rise of the Eldrazi) or one standalone set (Bloomburrow, Magic 2012, Alpha…), plus Plains, Island, Swamp, Mountain and Forest'],
+          ['Rares and mythics', 'Exactly 2, one of each'],
+          ['Uncommons', 'Exactly 6, at most two of each'],
+          ['Commons', 'Any number, at most four of each'],
+          ['Sideboard', 'Up to 10 cards from the same block or set; the copy limits count deck and sideboard together, the 2 and 6 only the deck'],
+        ],
+      },
+      { kind: 'p', text: 'You never pick the set yourself — your cards do. Add your first card and the deckbuilder works out which block or set it belongs to, narrows the catalogue to it (the “◆ only” chip next to the search bar turns that off), and shows two budgets beside the card count: rares and mythics, uncommons. Rare and uncommon rows in the deck list carry an R or U tag, and the + button stops at each rarity’s copy limit.' },
+      { kind: 'p', text: 'A card’s rarity is its lowest printing in the chosen block or set, so a card that is uncommon in one set of a block and common in another counts as a common. A reprint can fit several sets at once; the deck stays open between them until a card only one of them prints settles it.' },
+      { kind: 'tip', text: 'Some blocks are only partly implemented yet. A set’s cards join its Primordial pool as they are added — the Set Completion view shows how far each one is.' },
+    ],
+    related: ['cards-bring-a-deck', 'deck-legality', 'matchmaking', 'set-completion'],
+    links: [{ label: 'Primordial rules', href: 'https://primordialformat.com/rules' }],
   },
   {
     id: 'cards-random',
@@ -1001,7 +1028,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         'Play your match. Matches still running elsewhere are listed live, with both life totals and a ▶ Watch button.',
         'Repeat until everyone has played everyone. The host can Add Round once the bracket is complete.',
       ] },
-      { kind: 'p', text: 'Standings show record, points and game win rate; hover a row for the tiebreakers (opponents’ match win %, game win %, opponents’ game win %, life differential) and which one actually separated two players.' },
+      { kind: 'p', text: 'Standings show each player’s match record (wins–losses–draws, one per match), the games they won and lost inside those matches with their game win rate, and match points. A 2–1 win in a best-of-three counts as one match win and two games won. Hover a row for the tiebreakers (opponents’ match win %, game win %, opponents’ game win %, life differential) and which one actually separated two players.' },
       { kind: 'p', text: 'Leave Tournament (confirm with a second click) drops you from the event. If a player disconnects, everyone sees a countdown banner; others can extend it by a minute, and kick them once two minutes have passed.' },
       { kind: 'p', text: 'Anyone can follow the event from its tournament link, and every finished match’s replay is under Replays.' },
     ],
@@ -1220,8 +1247,10 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       ] },
       { kind: 'p', text: 'Its colour helps too: orange when it resolves the stack, blue on your own turn, amber when you are responding. Above it sit Undo, the Auto/Manual Tap toggle, the priority-mode button and ? Help, which opens this wiki in a drawer without leaving the game.' },
       { kind: 'p', text: 'During combat the button is replaced by combat controls: Attack All, Skip Attacking or Attack with N while declaring attackers; No Blocks or Confirm Blocks while declaring blockers.' },
+      { kind: 'p', text: 'Space presses the button for you — whatever its label says — so you can pass through an opponent’s turn without reaching for the mouse. It does nothing while the button is greyed out or while you are typing in chat.' },
     ],
     related: ['priority-modes', 'stops', 'targeting-and-combat', 'undo'],
+    shortcuts: ['pass-priority'],
   },
   {
     id: 'priority-modes',
@@ -1485,6 +1514,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
         'Warped (CR 702.185) — exiled at the beginning of the next end step, then castable again from exile.',
         'Dashed (CR 702.109) — has haste; returned to its owner\'s hand at the beginning of the next end step.',
         'Band N (CR 702.22) — which attacking band this creature belongs to.',
+        'Crossed swords and a number, above the power/toughness box — the combat damage this creature will deal when it isn\'t its power. Tapestry Warden and Doran, the Siege Tower have creatures deal combat damage equal to their toughness instead, so a 1/5 shows ⚔ 5 and its toughness is underlined in the same colour. Its power hasn\'t changed. Hover the card to see which permanent causes it.',
       ] },
     ],
   },
@@ -1582,7 +1612,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     summary:
       'Every card in a deck can use any printing the engine knows — a specific set’s art and frame. Open a card’s printing picker to choose one, or filter the grid to a set and new copies use that set’s printing.',
     body: [
-      { kind: 'p', text: 'The picker lists every printing, searchable by set, collector number or artist; Use default goes back to the latest. Printings travel with the deck: share links carry them, and imports read the set code and collector number of Arena-style lines.' },
+      { kind: 'p', text: 'The picker lists every paper printing of the card — Secret Lair drops, promos, showcase and borderless versions included — searchable by set, collector number or artist; Use default goes back to the latest. Printings travel with the deck: share links carry them, and imports read the set code and collector number of Arena-style lines.' },
       { kind: 'p', text: 'A drafted or sealed deck you save keeps the printings you actually opened.' },
     ],
     related: ['deckbuilder', 'deck-import-export'],
@@ -1592,13 +1622,13 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
     section: 'decks',
     title: 'Formats and deck legality',
     summary:
-      'The deckbuilder’s format dropdown — Standard, Pioneer, Modern, Pauper, Legacy, Vintage, Commander, Brawl, Standard Brawl, Premodern, Highlander or Canadian Highlander — filters the catalogue to legal cards and checks the deck as you build: “Legal ✓” or “N issues”.',
+      'The deckbuilder’s format dropdown — Standard, Pioneer, Modern, Pauper, Legacy, Vintage, Commander, Brawl, Standard Brawl, Premodern, Highlander, Canadian Highlander or Primordial — filters the catalogue to legal cards and checks the deck as you build: “Legal ✓” or “N issues”.',
     body: [
       { kind: 'p', text: 'Hover the issue count for the list. Individual rows are flagged too: not legal in the format, too many copies, singleton violations, cards outside the commander’s colour identity.' },
       { kind: 'p', text: 'A lobby can restrict everyone to a format, in which case the deck is checked again when you submit it. “No format” lets in anything the engine implements.' },
       { kind: 'p', text: 'A card that imported but is not implemented yet is kept as a placeholder and marked; it cannot be played until it is.' },
     ],
-    related: ['deckbuilder', 'cards-bring-a-deck', 'set-completion', 'highlander'],
+    related: ['deckbuilder', 'cards-bring-a-deck', 'set-completion', 'highlander', 'primordial'],
   },
   {
     id: 'commander-decks',

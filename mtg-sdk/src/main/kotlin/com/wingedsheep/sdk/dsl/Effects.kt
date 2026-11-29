@@ -75,7 +75,7 @@ import com.wingedsheep.sdk.scripting.effects.MarkMustAttackEffect
 import com.wingedsheep.sdk.scripting.effects.MustAttackWindow
 import com.wingedsheep.sdk.scripting.effects.MustAttackGroupEffect
 import com.wingedsheep.sdk.scripting.MustAttackDefender
-import com.wingedsheep.sdk.scripting.effects.MarkMustBlockThisTurnEffect
+import com.wingedsheep.sdk.scripting.effects.MarkMustBlockEffect
 import com.wingedsheep.sdk.scripting.effects.RemoveSuspectedEffect
 import com.wingedsheep.sdk.scripting.effects.SuspectEffect
 import com.wingedsheep.sdk.scripting.effects.CantBlockGroupEffect
@@ -447,6 +447,17 @@ object Effects {
         FightEffect(target1, target2, excessDamageVariable)
 
     /**
+     * "Each of those creatures deals damage equal to its toughness to the other" (Grim Contest) —
+     * both deal damage at once, each equal to its own [stat]. Not a fight: no fought events.
+     */
+    fun MutualDamage(
+        target1: EffectTarget,
+        target2: EffectTarget,
+        stat: CreatureStat
+    ): Effect =
+        com.wingedsheep.sdk.scripting.effects.MutualDamageEffect(target1, target2, stat)
+
+    /**
      * "Damage can't be prevented this turn." Turn-scoped shutoff of all damage prevention
      * (shields, prevention/replacement-of-damage effects, protection's prevention clause).
      * Used by Fear, Fire, Foes!.
@@ -767,7 +778,9 @@ object Effects {
     fun Surveil(amount: DynamicAmount): Effect = LibraryPatterns.surveil(amount)
 
     /**
-     * Target player discards N cards (controller chooses, mandatory).
+     * Target player discards N cards (the discarding player chooses, mandatory). [target] may be
+     * [EffectTarget.TargetController] — "Destroy target creature. Its controller discards a card."
+     * (Assassin's Strike): that player chooses from their own hand, last-known controller once gone.
      * Delegates to the LibraryPatterns/HandPatterns pipeline: Gather → Select → Move (Discard).
      */
     fun Discard(count: Int = 1, target: EffectTarget = EffectTarget.Controller): Effect =
@@ -1747,7 +1760,15 @@ object Effects {
      * @param positionFromTop 0-indexed: 0 = top, 1 = second, 2 = third from top, etc.
      */
     fun PutIntoLibraryNthFromTop(target: EffectTarget, positionFromTop: Int): Effect =
-        MoveToZoneEffect(target, Zone.LIBRARY, positionFromTop = positionFromTop)
+        MoveToZoneEffect(target, Zone.LIBRARY, positionFromTop = DynamicAmount.Fixed(positionFromTop))
+
+    /**
+     * Put into owner's library "just beneath the top X cards of that library" — X read as the
+     * effect resolves (Quarry Colossus: X is the number of Plains you control). X at or past the
+     * library's size puts the card on the bottom; X = 0 puts it on top.
+     */
+    fun PutIntoLibraryBeneathTop(target: EffectTarget, cards: DynamicAmount): Effect =
+        MoveToZoneEffect(target, Zone.LIBRARY, positionFromTop = cards)
 
     /**
      * Grant "may play from exile" permission to all cards in a named collection.
@@ -1920,9 +1941,14 @@ object Effects {
 
     /**
      * Put onto the battlefield.
+     *
+     * [fromZone] gates the move on the card still being in that zone — "put this card from exile
+     * onto the battlefield" (Torrent Elemental) does nothing if the card left exile before the
+     * ability resolved (CR 400.7: it would be a new object). The graveyard case has its own facade,
+     * [PutOntoBattlefieldFromGraveyard].
      */
-    fun PutOntoBattlefield(target: EffectTarget, tapped: Boolean = false): Effect =
-        MoveToZoneEffect(target, Zone.BATTLEFIELD, if (tapped) ZonePlacement.Tapped else ZonePlacement.Default)
+    fun PutOntoBattlefield(target: EffectTarget, tapped: Boolean = false, fromZone: Zone? = null): Effect =
+        MoveToZoneEffect(target, Zone.BATTLEFIELD, if (tapped) ZonePlacement.Tapped else ZonePlacement.Default, fromZone = fromZone)
 
     /**
      * Assimilate (Star Trek): "Put it onto the battlefield under your control with a +1/+1 counter.
@@ -4287,12 +4313,45 @@ object Effects {
      * printed `KeywordAbility.Protection(ProtectionScope.CardType(...))` static and the
      * player-chosen [GrantProtectionFromChosenCardType] both produce, so targeting, blocking,
      * and combat damage all read it from one place.
+     *
+     * [controller] = `ControllerPredicate.ControlledByOpponent` narrows it to "protection from
+     * creatures your opponents control" (Crypsis) — see [com.wingedsheep.sdk.scripting.ProtectionScope.CardType].
      */
     fun GrantProtectionFromCardType(
         cardType: CardType,
         target: EffectTarget,
-        duration: Duration = Duration.EndOfTurn
-    ): Effect = GrantKeywordEffect("PROTECTION_FROM_CARDTYPE_${cardType.name}", target, duration)
+        duration: Duration = Duration.EndOfTurn,
+        controller: com.wingedsheep.sdk.scripting.predicates.ControllerPredicate? = null
+    ): Effect = GrantKeywordEffect(
+        com.wingedsheep.sdk.scripting.ProtectionScope.CardType(cardType.name, controller).protectionKeyword(),
+        target,
+        duration
+    )
+
+    /**
+     * Grant protection from a fixed subtype to a target (no player choice) — the subtype sibling
+     * of [GrantProtectionFromCardType]. [cardType] narrows the quality ("from God creatures");
+     * [negated] takes its complement: "creatures you control gain protection from non-Human
+     * creatures until end of turn" (Spare from Evil) is
+     * `ForEachInGroup(GroupFilter(Creature.youControl()), GrantProtectionFromSubtype("Human",
+     * IterationEntity, cardType = "Creature", negated = true))`.
+     *
+     * Composes [GrantKeywordEffect] with the projected
+     * [com.wingedsheep.sdk.scripting.ProtectionScope.Subtype.protectionKeyword] — the same keyword
+     * a printed `Protection(ProtectionScope.Subtype(...))` projects, so targeting, blocking,
+     * attaching and damage all read it from one place.
+     */
+    fun GrantProtectionFromSubtype(
+        subtype: String,
+        target: EffectTarget,
+        duration: Duration = Duration.EndOfTurn,
+        cardType: String? = null,
+        negated: Boolean = false
+    ): Effect = GrantKeywordEffect(
+        com.wingedsheep.sdk.scripting.ProtectionScope.Subtype(subtype, cardType, negated).protectionKeyword(),
+        target,
+        duration
+    )
 
     /**
      * Choose a color, then run [then] with the chosen color exposed via the effect
@@ -4596,6 +4655,25 @@ object Effects {
     ): Effect = ForEachColorOfEffect(source, effect)
 
     /**
+     * Run [effect] once per color [source] **chose as it entered**, with that color exposed
+     * through the chosen-color context (so `withChosenColor()` filters and the per-color atoms
+     * read it). "You gain 1 life for each of the chosen colors it is" (Tablet of the Guilds) is
+     *
+     *     Effects.ForEachChosenColor(
+     *         effect = Effects.If(Conditions.TriggeringSpellMatches(GameObjectFilter.Any.withChosenColor()), Effects.GainLife(1)),
+     *     )
+     *
+     * Reads the recorded choice, not [source]'s own colors (compare [ForEachColorOf]); no choice
+     * runs zero times. Iterates in WUBRG order.
+     */
+    fun ForEachChosenColor(
+        source: EffectTarget.SingleEntity = EffectTarget.Self,
+        effect: Effect
+    ): Effect = com.wingedsheep.sdk.scripting.effects.ForEachEffect(
+        com.wingedsheep.sdk.scripting.effects.IterationSpace.ChosenColorsOf(source), effect
+    )
+
+    /**
      * Run [effect] once per **kind of counter** among the permanents matching [filter], with
      * that kind exposed to [AddCountersOfChosenKind] via `kindFrom = CounterKindSource.ITERATION`.
      * "Then for each kind of counter among creatures you control, put a counter of that kind on
@@ -4693,7 +4771,8 @@ object Effects {
     ): Effect = ChangeOwnershipEffect(card, newOwner)
 
     /**
-     * Exchange control of two target creatures.
+     * Exchange control of two objects — permanents on the battlefield or a spell on the stack
+     * ("exchange control of this creature and that spell", Perplexing Chimera).
      */
     fun ExchangeControl(
         target1: EffectTarget,
@@ -5450,7 +5529,7 @@ object Effects {
             fromZone = fromZone,
             faceDown = faceDown,
             linkToSource = linkToSource,
-            positionFromTop = positionFromTop,
+            positionFromTop = positionFromTop?.let(DynamicAmount::Fixed),
             entryCounters = listOfNotNull(addCounterType?.let { EntryCounter(it, addCounterIf) }) + entryCounters,
             attackDefender = attackDefender
         )
@@ -6060,7 +6139,8 @@ object Effects {
         sacrificeTokenOnlyOnControllersTurn: Boolean = false,
         copies: DynamicAmount = DynamicAmount.Fixed(1),
         exceptions: com.wingedsheep.sdk.scripting.effects.CopyExceptions = com.wingedsheep.sdk.scripting.effects.CopyExceptions.None,
-        mayChooseNewTargets: Boolean = true
+        mayChooseNewTargets: Boolean = true,
+        copier: com.wingedsheep.sdk.scripting.references.Player = com.wingedsheep.sdk.scripting.references.Player.You
     ): Effect =
         CopyTargetSpellEffect(
             target,
@@ -6071,7 +6151,8 @@ object Effects {
             sacrificeTokenOnlyOnControllersTurn,
             copies,
             exceptions,
-            mayChooseNewTargets = mayChooseNewTargets
+            mayChooseNewTargets = mayChooseNewTargets,
+            copier = copier
         )
 
     /**
@@ -6224,7 +6305,42 @@ object Effects {
      */
     fun MakeNextSpellUncounterable(
         spellFilter: GameObjectFilter = GameObjectFilter.Any
-    ): Effect = com.wingedsheep.sdk.scripting.effects.MakeNextSpellUncounterableEffect(spellFilter)
+    ): Effect = com.wingedsheep.sdk.scripting.effects.GrantNextSpellRiderEffect(
+        com.wingedsheep.sdk.scripting.effects.ManaSpellRider.MakesSpellUncounterable(),
+        spellFilter
+    )
+
+    /**
+     * The next spell matching [spellFilter] you cast this turn enters with [count] additional
+     * [counterType] counters (one-shot; Savage Summoning: "That creature enters with an additional
+     * +1/+1 counter on it."). The counters are owed on the spell and placed as the permanent enters,
+     * so counter-placement replacements apply then; a countered spell or a non-permanent spell gets
+     * nothing, and the rider is spent either way.
+     */
+    fun GrantNextSpellEntryCounters(
+        spellFilter: GameObjectFilter = GameObjectFilter.Creature,
+        counterType: com.wingedsheep.sdk.core.CounterType = com.wingedsheep.sdk.core.CounterType.PLUS_ONE_PLUS_ONE,
+        count: Int = 1,
+    ): Effect = com.wingedsheep.sdk.scripting.effects.GrantNextSpellRiderEffect(
+        com.wingedsheep.sdk.scripting.effects.ManaSpellRider.EntersWithCountersWhenSpent(
+            GameObjectFilter.Any, counterType, count
+        ),
+        spellFilter
+    )
+
+    /**
+     * The next spell matching [spellFilter] you cast (from [fromZones], `null` = anywhere) this turn
+     * goes to [destination] instead of your graveyard as it resolves (one-shot, no stack). Soulfire
+     * Grand Master: `GrantNextSpellResolveDestination(AfterResolveDestination.HAND, InstantOrSorcery,
+     * fromZones = setOf(Zone.HAND))`.
+     */
+    fun GrantNextSpellResolveDestination(
+        destination: AfterResolveDestination,
+        spellFilter: GameObjectFilter = GameObjectFilter.InstantOrSorcery,
+        fromZones: Set<Zone>? = null
+    ): Effect = com.wingedsheep.sdk.scripting.effects.GrantNextSpellResolveDestinationEffect(
+        destination, spellFilter, fromZones
+    )
 
     /**
      * The next spell matching [spellFilter] you cast this turn can be cast without paying its mana
@@ -6663,6 +6779,13 @@ object Effects {
         MarkMustAttackEffect(target, MustAttackWindow.ControllersNextCombat)
 
     /**
+     * "[target] attacks this combat if able" (Boros Battleshaper) — binds only the combat phase in
+     * progress; an extra combat phase later in the turn is free of it.
+     */
+    fun MarkMustAttackThisCombat(target: EffectTarget): Effect =
+        MarkMustAttackEffect(target, MustAttackWindow.ThisCombat)
+
+    /**
      * "[target] attacks [defender] during its controller's next turn if able" — every combat of
      * that turn (Gideon, Battle-Forged: `MarkMustAttackNextTurn(ContextTarget(0), EffectTarget.Self)`).
      * With no [defender] the creature may attack anyone. The mark waits for the next turn of
@@ -6680,7 +6803,14 @@ object Effects {
      * creature that is tapped or otherwise unable to block just doesn't block (CR 509.1c).
      */
     fun MarkMustBlockThisTurn(target: EffectTarget): Effect =
-        MarkMustBlockThisTurnEffect(target)
+        MarkMustBlockEffect(target, Duration.EndOfTurn)
+
+    /**
+     * "[target] blocks this combat if able" (Boros Battleshaper) — like [MarkMustBlockThisTurn], but
+     * the requirement ends with the current combat phase, so an extra combat later in the turn is free.
+     */
+    fun MarkMustBlockThisCombat(target: EffectTarget): Effect =
+        MarkMustBlockEffect(target, Duration.EndOfCombat)
 
     /**
      * Target creature becomes suspected (CR 701.60) — the named "suspected" designation together
@@ -7017,18 +7147,31 @@ object Effects {
      * `castOnlyIf(Conditions.BeforeAttackersDeclared)` for the card's timing line.
      */
     fun ChooseAttackersAndBlockersThisTurn(): Effect =
-        com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsThisTurnEffect()
+        com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsEffect()
 
     /**
      * "You choose how [creatures controlled by [players]] block this turn" — only the block
      * declarations those players owe move to the controller (Brutal Hordechief:
      * `ChooseBlockersThisTurn(Player.EachOpponent)`, usually after `MustBlockGroup`).
-     * See [com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsThisTurnEffect].
+     * See [com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsEffect].
      */
     fun ChooseBlockersThisTurn(players: Player = Player.Each): Effect =
-        com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsThisTurnEffect(
+        com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsEffect(
             declarations = setOf(com.wingedsheep.sdk.scripting.effects.CombatDeclaration.BLOCKERS),
             declaringPlayers = players
+        )
+
+    /**
+     * "You choose which creatures block this combat and how those creatures block" — the block
+     * declarations owed by [players] move to the controller for the current (or next) combat phase
+     * only, then lapse as it ends (Odric, Master Tactician, off its attack trigger).
+     * See [com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsEffect].
+     */
+    fun ChooseBlockersThisCombat(players: Player = Player.Each): Effect =
+        com.wingedsheep.sdk.scripting.effects.ControlCombatDeclarationsEffect(
+            declarations = setOf(com.wingedsheep.sdk.scripting.effects.CombatDeclaration.BLOCKERS),
+            declaringPlayers = players,
+            duration = Duration.EndOfCombat
         )
 
     /**
@@ -7192,7 +7335,9 @@ object Effects {
      * @param amount "The next N damage"; null prevents all of it.
      * @param combatOnly "Combat damage" rather than all damage.
      * @param toGroup Protect every permanent matching this filter instead of [target] — "to
-     *   creatures you control" — re-evaluated whenever damage would be dealt.
+     *   creatures you control" — re-evaluated whenever damage would be dealt. With [amount] the group
+     *   shares one "prevent the next N" pool, split by the protected player over simultaneous damage
+     *   (Divine Deflection).
      * @param alsoToYou Add the controller to the recipients: "to **you and** creatures you control",
      *   or, without [toGroup], "to you" alone for a [PreventionSourceFilter.Matching] shield
      *   (Scarecrow, Heavy Fog).
@@ -7495,6 +7640,17 @@ object Effects {
         from: CollectionSlot,
         filter: GameObjectFilter = GameObjectFilter.Creature
     ): Effect = com.wingedsheep.sdk.scripting.effects.EnchantPutOntoBattlefieldEffect(from.key, filter)
+
+    /**
+     * "It becomes an Aura with enchant [enchant] … attach it to [attachTo]" — the source permanent
+     * becomes an Aura (keeping its other abilities) and attaches to [attachTo] if it legally can;
+     * otherwise it is left an unattached Aura for the state-based action (the Fate Reforged "Form"
+     * cycle). See [com.wingedsheep.sdk.scripting.effects.BecomeAuraEffect].
+     */
+    fun BecomeAura(
+        enchant: GameObjectFilter,
+        attachTo: EffectTarget
+    ): Effect = com.wingedsheep.sdk.scripting.effects.BecomeAuraEffect(enchant, attachTo)
 
     /**
      * Unattach an Aura/Equipment from its host without moving zones (CR 701.3d). No-op if [target]
@@ -7876,9 +8032,10 @@ object Effects {
     /**
      * Target permanent becomes monstrous (CR 701.37b). Sticky and one-way; see
      * [com.wingedsheep.sdk.scripting.effects.BecomeMonstrousEffect]. Cards write [Monstrosity].
+     * [x] is the "monstrosity X" value its becomes-monstrous triggers read back (CR 701.37c).
      */
-    fun BecomeMonstrous(target: EffectTarget = EffectTarget.Self): Effect =
-        BecomeMonstrousEffect(target)
+    fun BecomeMonstrous(target: EffectTarget = EffectTarget.Self, x: DynamicAmount? = null): Effect =
+        BecomeMonstrousEffect(target, x)
 
     /**
      * "Monstrosity N" (CR 701.37a): "If this permanent isn't monstrous, put N +1/+1 counters on it
@@ -7890,7 +8047,9 @@ object Effects {
 
     /**
      * "Monstrosity X" — [amount] is usually [DynamicAmount.XValue], the X paid in the ability's
-     * cost (Domesticated Hydra). A permanent still becomes monstrous when X is 0.
+     * cost (Domesticated Hydra). A permanent still becomes monstrous when X is 0. A non-fixed
+     * [amount] is also the X the permanent's "when this becomes monstrous" triggers read as their
+     * own [DynamicAmount.XValue] (CR 701.37c — Hydra Broodmaster's "create X X/X tokens").
      */
     fun Monstrosity(amount: DynamicAmount): Effect {
         val counters = (amount as? DynamicAmount.Fixed)?.amount
@@ -7902,7 +8061,7 @@ object Effects {
         return If(
             condition = Conditions.Not(Conditions.SourceIsMonstrous),
             then = AddDynamicCounters(CounterType.PLUS_ONE_PLUS_ONE, amount, EffectTarget.Self) then
-                BecomeMonstrous(EffectTarget.Self),
+                BecomeMonstrous(EffectTarget.Self, x = amount.takeUnless { counters != null }),
             descriptionOverride = "Monstrosity ${counters ?: "X"}. (If this creature isn't monstrous, " +
                 "put $counterText on it and it becomes monstrous.)",
         )
@@ -7940,9 +8099,11 @@ object Effects {
      * (Fleeting Reflection) — then only that one resolved permanent becomes a copy of [target],
      * and [filter] / [excludeTarget] are ignored.
      *
-     * Pass [sourceFromAnyZone] = true to let the copy *source* ([target]) live outside the
-     * battlefield — its copiable characteristics are read wherever it currently is (e.g. a card in
-     * exile). Used by Lazav, Familiar Stranger: "become a copy of that [exiled] card."
+     * Pass [sourceRead] = [com.wingedsheep.sdk.scripting.effects.CopySourceRead.ANY_ZONE] to let the
+     * copy *source* ([target]) live outside the battlefield — its copiable characteristics are read
+     * wherever it currently is (Lazav, Familiar Stranger: "become a copy of that [exiled] card"), or
+     * [com.wingedsheep.sdk.scripting.effects.CopySourceRead.CARD] for "a copy of that card" naming
+     * the card in its new zone rather than the permanent it was (Lazav, Dimir Mastermind).
      *
      * Pass [exceptions] for the "except …" half of the copy (CR 707.9) — name, added or removed
      * types, added keywords, base P/T, colors. See
@@ -7957,7 +8118,8 @@ object Effects {
         duration: Duration = Duration.Permanent,
         excludeTarget: Boolean = false,
         affected: EffectTarget? = null,
-        sourceFromAnyZone: Boolean = false,
+        sourceRead: com.wingedsheep.sdk.scripting.effects.CopySourceRead =
+            com.wingedsheep.sdk.scripting.effects.CopySourceRead.PERMANENT,
         exceptions: com.wingedsheep.sdk.scripting.effects.CopyExceptions =
             com.wingedsheep.sdk.scripting.effects.CopyExceptions.None,
         retainActivatingAbility: Boolean = false,
@@ -7967,7 +8129,7 @@ object Effects {
         duration = duration,
         excludeTarget = excludeTarget,
         affected = affected,
-        sourceFromAnyZone = sourceFromAnyZone,
+        sourceRead = sourceRead,
         exceptions = exceptions,
         retainActivatingAbility = retainActivatingAbility,
     )
@@ -8194,4 +8356,21 @@ object Effects {
         spellFilter: com.wingedsheep.sdk.scripting.GameObjectFilter = com.wingedsheep.sdk.scripting.GameObjectFilter.Any,
         duration: com.wingedsheep.sdk.scripting.Duration = com.wingedsheep.sdk.scripting.Duration.EndOfTurn
     ): Effect = GrantFlashToSpellsEffect(target, spellFilter, duration)
+
+    /**
+     * "The next [spellFilter] spell you cast this turn can be cast as though it had flash" (Quicken,
+     * Savage Summoning) — a one-shot [GrantFlashToSpellsEffect] (`Duration.NextUse`) spent by the
+     * next matching spell you cast this turn, whether or not that spell needed flash.
+     */
+    fun GrantFlashToNextSpell(
+        spellFilter: com.wingedsheep.sdk.scripting.GameObjectFilter = com.wingedsheep.sdk.scripting.GameObjectFilter.Any
+    ): Effect = GrantFlashToSpellsEffect(
+        spellFilter = spellFilter,
+        duration = com.wingedsheep.sdk.scripting.Duration.NextUse(
+            if (spellFilter == com.wingedsheep.sdk.scripting.GameObjectFilter.Any) "you cast a spell"
+            else spellFilter.description.let { d ->
+                "you cast ${if (d.first().lowercaseChar() in "aeiou") "an" else "a"} $d spell"
+            }
+        )
+    )
 }

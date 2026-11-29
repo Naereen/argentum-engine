@@ -126,6 +126,7 @@ object TargetResolutionUtils {
         EffectTarget.EquippedCreature,
         EffectTarget.EnchantedPermanent -> state?.let { attachmentHost(context, it) }
         EffectTarget.ChosenCreature -> state?.let { chosenCreature(context, it) }
+        EffectTarget.TokenCreator -> state?.let { tokenCreator(context, it) }
         is EffectTarget.LinkedExiledCard -> state?.let {
             com.wingedsheep.engine.handlers.effects.linkedexile.LinkedExileLookup
                 .exiledCard(it, context.sourceId, target.index)
@@ -175,6 +176,22 @@ object TargetResolutionUtils {
         return context.sourceId?.let { state.chosenCreatureOf(it) }
     }
 
+    /**
+     * The permanent that created the source token, while it is still that object on the
+     * battlefield (CR 400.7). A creator that left — even one that came back — names nothing, so a
+     * count read off it is 0 (Gutter Grime's Oozes become 0/0).
+     */
+    private fun tokenCreator(context: EffectContext, state: GameState): EntityId? {
+        val stamp = context.sourceId?.let { state.getEntity(it) }
+            ?.get<com.wingedsheep.engine.state.components.identity.CreatedByComponent>() ?: return null
+        val creator = stamp.creatorId
+        if (creator !in state.getBattlefield()) return null
+        // A phased-out creator is treated as though it doesn't exist.
+        if (state.getEntity(creator)?.has<com.wingedsheep.engine.state.components.battlefield.PhasedOutComponent>() == true) return null
+        val generation = stamp.creatorGeneration ?: return creator
+        return creator.takeIf { state.objectRef(it)?.generation == generation }
+    }
+
     private fun attachmentHost(context: EffectContext, state: GameState): EntityId? {
         val container = context.sourceId?.let { state.getEntity(it) } ?: return null
         return container.get<AttachedToComponent>()?.targetId
@@ -206,6 +223,11 @@ object TargetResolutionUtils {
         // battlefield so a former host that has itself left resolves to nothing, which is
         // Stitcher's Graft's "the triggered ability won't do anything in that case".
         context.triggerContext?.unattachedFromEntityId?.let {
+            return it.takeIf { id -> id in state.getBattlefield() }
+        }
+        // "Enters attached to": the host the attachment entered on, recorded when its own enters
+        // trigger fired — "that creature" stays the first one even if the Aura moved since.
+        context.triggerContext?.enteredAttachedToEntityId?.let {
             return it.takeIf { id -> id in state.getBattlefield() }
         }
         // "Becomes attached": the triggering entity is the attachment, and the host is its

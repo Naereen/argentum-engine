@@ -735,6 +735,8 @@ export interface ChooseColorDecision extends PendingDecisionBase {
   readonly availableColors: readonly string[]
   /** How many distinct colors may be chosen; >1 means "one or more" (toggle + confirm). */
   readonly maxColors?: number
+  /** The fewest colors the answer must name; equal to maxColors for "choose two colors". */
+  readonly minColors?: number
 }
 
 /**
@@ -1260,6 +1262,14 @@ export interface LegalActionInfo {
    * actually picked. The prices are the server's; the client only looks one up.
    */
   readonly manaCostByTargetCount?: Readonly<Record<number, string>>
+  /**
+   * When set, a per-target modifier in play counts only targets matching a filter ("for each
+   * creature it targets", Battlefield Thaumaturge) and these are the objects that match:
+   * `manaCostByTargetCount` is then keyed by `different targets + 1000 × chosen targets among
+   * these` (`TARGET_PRICE_MATCHED_STRIDE`). The server decides which objects match; the client
+   * only counts.
+   */
+  readonly targetPriceCountedIds?: readonly EntityId[]
   /** Whether this spell requires damage distribution at cast time (for DividedDamageEffect) */
   readonly requiresDamageDistribution?: boolean
   /** Total damage to distribute for DividedDamageEffect spells */
@@ -1463,6 +1473,11 @@ export interface AdditionalCostInfo {
   readonly tapBatchMaxActivations?: number
   readonly validDiscardTargets?: readonly EntityId[]
   readonly discardCount?: number
+  /**
+   * "Discard two cards with the same name" (Sphinx of the Chimes): validDiscardTargets split into
+   * name groups. One payment takes its cards from a single group.
+   */
+  readonly discardSelectionGroups?: readonly (readonly EntityId[])[] | null
   /**
    * Upper bound for a variable discard ("discard X cards", Channeled Force): pick
    * discardCount..discardMaxCount cards. Absent means exactly discardCount.
@@ -3602,6 +3617,7 @@ export type DeckFormat =
   | 'PREMODERN'
   | 'HIGHLANDER'
   | 'CANADIAN_HIGHLANDER'
+  | 'PRIMORDIAL'
 
 export interface QuickGameLobbyStateMessage {
   readonly type: 'quickGameLobbyState'

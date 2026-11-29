@@ -1034,12 +1034,17 @@ object DamageUtils {
      *    target's *projected* controller, exactly as [markCounterPlacedOnCreature] does, so a call
      *    site can never let a hand-computed boolean drift out of sync with the id it already holds.
      *  - **[byController]** — the enters-with-counters case, where the object is not on the
-     *    battlefield yet and so has no projected controller to compare against. CR 122.6a fixes the
-     *    answer to `true` there regardless of whose effect caused the counters.
+     *    battlefield yet and so has no projected controller to compare against. CR 122.6a makes the
+     *    entering permanent's controller the placer, whatever effect caused the counters — so the
+     *    caller passes `true`, unless a rule names another placer (Tribute's chosen opponent passes
+     *    `false` with [entering] still set).
      *
      * [counterType] is required for that reason: a kind-less mark would satisfy neither the
      * type-scoped reading nor the widest one, both of which answer from the recorded kind sets.
-     * A caller placing several kinds at once calls this once per kind.
+     * A caller placing several kinds at once calls this once per kind. [entering] marks a permanent
+     * entering with the counters (so its base controller is credited before it is on the
+     * battlefield); it defaults to [byController], and is set on its own when someone other than
+     * the controller puts the entry counters on (Tribute).
      *
      * This deliberately does *not* set the placer's [com.wingedsheep.engine.state.components.player.PutCounterOnCreatureThisTurnComponent]
      * ("if you put a counter on a creature this turn", Lasting Tarfire), which stays exclusive to
@@ -1056,14 +1061,15 @@ object DamageUtils {
         targetId: EntityId,
         counterType: CounterType,
         placerId: EntityId? = null,
-        byController: Boolean = false
+        byController: Boolean = false,
+        entering: Boolean = byController,
     ): CounterPlacementRecord {
         val placedByController = byController ||
             (placerId != null && state.projectedState.getController(targetId) == placerId)
         val first = state.getEntity(targetId)
             ?.has<com.wingedsheep.engine.state.components.battlefield.ReceivedCountersThisTurnComponent>() != true
         val firstOfType = isFirstCounterOfTypeThisTurn(state, targetId, counterType)
-        val newState = markCounterOnControlledPermanent(state, targetId, counterType, entering = byController)
+        val newState = markCounterOnControlledPermanent(state, targetId, counterType, entering = entering)
             .updateEntity(targetId) { container ->
             val existing = container
                 .get<com.wingedsheep.engine.state.components.battlefield.ReceivedCountersThisTurnComponent>()
@@ -2534,7 +2540,12 @@ object DamageUtils {
                 )
 
                 if (recipientMatches) {
-                    val preventAmount = effect.amount
+                    // "Prevent X of that damage" reads X now, as the damage would be dealt.
+                    val preventAmount = effect.amount?.let {
+                        predicateEvaluator.amounts.evaluate(
+                            state, it, EffectContext(sourceId = entityId, controllerId = sourceControllerId), projected
+                        ).coerceAtLeast(0)
+                    }
                     val allBut = effect.allBut
                     val prevented = when {
                         unpreventable -> 0
@@ -2543,6 +2554,7 @@ object DamageUtils {
                         preventAmount == null -> remainingDamage
                         else -> minOf(preventAmount, remainingDamage)
                     }
+                    val reached = remainingDamage
                     remainingDamage -= prevented
                     val onPrevented = effect.onPrevented
                     if (onPrevented != null && (prevented > 0 || unpreventable)) {
@@ -2551,7 +2563,8 @@ object DamageUtils {
                             hostId = entityId,
                             controllerId = sourceControllerId,
                             subjectId = targetId,
-                            amount = prevented
+                            amount = prevented,
+                            wouldBeAmount = reached
                         )
                     }
                 }
@@ -3535,6 +3548,8 @@ object DamageUtils {
      * Preventable damage is replaced once: the first match prevents it, leaving nothing for a second
      * copy to replace (The Mindskinner's ruling). Damage that [cantBePrevented] is still dealt, so the
      * event survives every application — each matching effect mills, and the caller deals the damage.
+     * An "instead" effect ([ReplaceDamageWithMill.prevents] = false, Undead Alchemist) replaces even
+     * unpreventable damage.
      *
      * Mirrors [applyReplaceDamageWithCounters]; like it, damage-type filtering is not applied
      * (the modelled cards replace damage of any type).
@@ -3586,8 +3601,12 @@ object DamageUtils {
 
                 }
 
-                val millers = if (effect.miller == Player.You) listOf(sourceControllerId)
-                    else state.getOpponents(sourceControllerId)
+                val millers = when (effect.miller) {
+                    Player.You -> listOf(sourceControllerId)
+                    // "that player mills" — the damaged player; damage to a permanent has no one to mill.
+                    Player.TriggeringPlayer -> if (targetId in state.turnOrder) listOf(targetId) else continue
+                    else -> state.getOpponents(sourceControllerId)
+                }
                 // One mill instruction for every miller (CR 603.2c: a single milled event), its
                 // count resized by each miller's mill replacements (Bruvac) like any other mill.
                 val (milledState, millEvents) = millAsReplacementResult(
@@ -3597,7 +3616,9 @@ object DamageUtils {
                 newState = milledState
                 events += millEvents
                 applied = true
-                if (!cantBePrevented) return MillReplacement(newState, events, damagePrevented = true)
+                // An "instead" replacement (prevents = false) isn't prevention, so it replaces even
+                // damage that can't be prevented.
+                if (!cantBePrevented || !effect.prevents) return MillReplacement(newState, events, damagePrevented = true)
                 break
             }
         }

@@ -270,7 +270,10 @@ enum class IntentTag {
     /** A restriction on the source creature attacking or blocking; a drawback, not a payoff. */
     COMBAT_RESTRICTION,
 
-    /** Lets a creature block more attackers in one combat. */
+    /**
+     * Lets a creature block more attackers — more of them in one combat, or ones it otherwise
+     * couldn't ("can block Dragons as though it had reach").
+     */
     EXTRA_BLOCKING,
 
     /** Destroys, bounces or otherwise removes a single permanent. */
@@ -541,6 +544,16 @@ enum class IntentTag {
     TRIGGER_LOCK,
 
     /**
+     * Stops activated abilities being activated — Phyrexian Revoker's and Pithing Needle's "activated
+     * abilities of sources with the chosen name can't be activated", Cursed Totem's "…of creatures".
+     * Like [TRIGGER_LOCK], a lock moves nothing: its payoff is the activations that never happen,
+     * which no board simulation sees. A symmetric lock hits its controller's side too, and a named one
+     * only answers the card it names, so the draft heuristic prices it as a hoser. An Aura's lock on
+     * what it enchants (Arrest) reads [NEUTRALIZE] instead.
+     */
+    ACTIVATION_LOCK,
+
+    /**
      * Stops counters going on players or permanents — Solemnity's "Players can't get counters.
      * Counters can't be put on artifacts, creatures, enchantments, or lands", a battlefield-wide
      * "can't have +1/+1 counters put on them" (Blightbeetle's opponents-only form).
@@ -562,6 +575,28 @@ enum class IntentTag {
      * a lifegain deck in Limited.
      */
     LIFEGAIN_LOCK,
+
+    /**
+     * Caps how many cards opponents may draw each turn — Spirit of the Labyrinth's "each player
+     * can't draw more than one card each turn", Narset, Parter of Veils's "each opponent can't draw
+     * more than one card each turn".
+     *
+     * Like [LIFEGAIN_LOCK], a lock moves nothing: its payoff is the extra draws an opponent never
+     * gets, which no board simulation sees. An opponents-only cap and a symmetric one both read (the
+     * symmetric one binds us too, as Torpor Orb's [TRIGGER_LOCK] does); a cap on its controller
+     * alone is a price and earns no tag. A sideboard hoser against a card-draw deck in Limited.
+     */
+    DRAW_LOCK,
+
+    /**
+     * Caps how many spells opponents may cast each turn — Rule of Law's and High Noon's "each player
+     * can't cast more than one spell each turn", Curse of Exhaustion's "enchanted player can't …",
+     * Deafening Silence's "… more than one noncreature spell". The cast-side sibling of
+     * [DRAW_LOCK]: it moves nothing, and its payoff is the second spell an opponent never casts,
+     * which no board simulation sees. An opponents-only, enchanted-player or symmetric cap reads; a
+     * cap on its controller alone (Yawgmoth's Agenda, Fires of Invention) is a price and earns no tag.
+     */
+    CAST_CAP,
 
     /**
      * Takes the tokens an opponent would create — Crafty Cutpurse's "each token that would be
@@ -606,6 +641,15 @@ enum class IntentTag {
     EXTRA_TURN,
 
     /**
+     * Its controller controls another player during that player's next turn — Mindslaver, Worst
+     * Fears, Emrakul, the Promised End, Secret of Bloodbending (CR 722). Its payoff is a turn of the
+     * opponent's decisions played against them: their attacks, blocks and spells, none of which the
+     * board simulation sees when the effect resolves, so without the tag the ability read as "no
+     * intent". Controlling your own turn changes nothing and earns no tag.
+     */
+    TURN_CONTROL,
+
+    /**
      * Casts a spell without paying its mana cost — Wildfire Eternal's and Omnispell Adept's "cast an
      * instant or sorcery spell from your hand without paying its mana cost", a cascade-like "cast it
      * without paying its mana cost" off the top of a library or out of exile. Its payoff is the mana
@@ -617,6 +661,26 @@ enum class IntentTag {
      * Lackey) is the same payoff without the cast, and reads the same.
      */
     FREE_SPELL,
+
+    /**
+     * Shows its controller hidden information, any time — Keeper of the Lens's and Lens of
+     * Clarity's "you may look at face-down creatures you don't control", Lens of Clarity's and
+     * Found Footage's "look at the top card of your library". It moves nothing and its payoff is
+     * a better-informed block or draw, which no board simulation sees; without the tag the static
+     * read as "abilities not recognised". Worth next to nothing in a Limited pick.
+     */
+    HIDDEN_INFO,
+
+    /**
+     * Lets its controller play on an opponent's turn — "you may cast creature spells as though they
+     * had flash" (Prophet of Kruphix, Vedalken Orrery, Leyline of Anticipation), or "untap all lands
+     * you control during each other player's untap step" (Prophet of Kruphix, Seedborn Muse), which
+     * hands back the mana to do it with. Its payoff is a card held up and cast where the board has
+     * moved on — an ambush blocker, a removal spell in their end step — which no board simulation
+     * sees when the permanent lands, so without the tag the static read as "abilities not
+     * recognised". A symmetric grant ("each player may …") helps the opponent as much and earns none.
+     */
+    OFF_TURN_PLAY,
 }
 
 /** When a card's payoff happens — the axis the hold policy reasons about. */

@@ -971,6 +971,32 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
     }
 
     /**
+     * Whenever a creature matching [filter] fights (CR 701.14) — "whenever a creature you control
+     * fights" (Foe-Razer Regent). Fires once for **each** creature that fights, so a fight between
+     * two of your creatures triggers a "creature you control" observer twice; the fighter is the
+     * triggering entity ("put two +1/+1 counters on **it**"). A fight that doesn't happen (CR
+     * 701.14b — a fighter left the battlefield, stopped being a creature, or became an illegal
+     * target) fires nothing; one that deals no damage (0 power, prevention) still fires — the
+     * creatures fought.
+     *
+     * Binding SELF = "whenever this creature fights"; ANY = "whenever a [filter] fights"; OTHER
+     * excludes the source. Triggers are detected before state-based actions, so a fighter the
+     * fight's own damage kills is still matched live in the regular battlefield trigger loop.
+     */
+    @SerialName("FoughtEvent")
+    @Serializable
+    data class FoughtEvent(
+        val filter: GameObjectFilter = GameObjectFilter.Any
+    ) : EventPattern {
+        override val description: String = "${describeObjectForEvent(filter)} fights"
+
+        override fun applyTextReplacement(replacer: TextReplacer): EventPattern {
+            val newFilter = filter.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
+    }
+
+    /**
      * Whenever a permanent matching [filter] connives (CR 701.50). The conniving permanent is the
      * event subject, so "a creature you control connives" is
      * `filter = GameObjectFilter.Creature.youControl()`, resolving "you" to the observing ability's
@@ -1654,8 +1680,27 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
          * damage to one or more creatures" (Briarbridge Patrol): once per batch however many
          * matching recipients the source hit, where the unbatched form fires per recipient.
          */
-        val batch: Boolean = false
+        val batch: Boolean = false,
+        /**
+         * Per-instruction semantics: the trigger fires once each time a matching source *deals
+         * damage* as one instruction — however many recipients that instruction hits — and again
+         * for every separate damage instruction, even inside one resolution. Blaze Commando's
+         * "whenever an instant or sorcery spell you control deals damage" (2013-04-15 ruling: it
+         * triggers once per "deals" in the spell's text, so Punish the Enemy's "deals 3 damage to
+         * target player or planeswalker and 3 damage to target creature" triggers it once).
+         * Neither the per-recipient default (one firing per damaged object) nor [batch] (one
+         * firing per event batch, merging a spell's separate instructions) says that. The engine
+         * groups the damage events of one instruction (one damage effect, and adjacent damage
+         * effects with the same source in one sequence — the "and N damage to …" of one
+         * sentence); the trigger context is the instruction's first matching event. Battlefield
+         * observers (binding ANY) only; exclusive with [batch].
+         */
+        val perInstruction: Boolean = false
     ) : EventPattern {
+        init {
+            require(!(batch && perInstruction)) { "DealsDamageEvent: batch and perInstruction are exclusive" }
+        }
+
         override val description: String = buildString {
             if (batch) {
                 // Recipient-side batch wording: "one or more [recipients] are dealt … damage".
@@ -1716,19 +1761,25 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
      * controls with a bounty counter on it is dealt damage" (Termination Facilitator). It is matched
      * against the damaged permanent as the damage is dealt, and the damaged permanent is the
      * triggering entity. `null` under ANY means any recipient, players included.
+     *
+     * [damageType] narrows either wording to combat or noncombat damage: "whenever this is dealt
+     * combat damage" (Wall of Essence) is `source = null, damageType = Combat` — still one trigger
+     * per combat damage step, "that much" the total.
      */
     @SerialName("DamageReceivedEvent")
     @Serializable
     data class DamageReceivedEvent(
         val source: GameObjectFilter? = null,
         val recipient: GameObjectFilter? = null,
+        val damageType: DamageType = DamageType.Any,
     ) : EventPattern {
         override val description: String = buildString {
             val damaged = recipient?.description ?: "this"
+            val damage = if (damageType == DamageType.Any) "damage" else "${damageType.description} damage"
             when (source) {
-                null -> append("$damaged is dealt damage")
-                GameObjectFilter.Any -> append("a source deals damage to $damaged")
-                else -> append("$damaged is dealt damage by ${source.description}")
+                null -> append("$damaged is dealt $damage")
+                GameObjectFilter.Any -> append("a source deals $damage to $damaged")
+                else -> append("$damaged is dealt $damage by ${source.description}")
             }
         }
     }

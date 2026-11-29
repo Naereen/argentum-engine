@@ -75,6 +75,7 @@ import com.wingedsheep.sdk.scripting.AdditionalCostPayment
 import com.wingedsheep.sdk.scripting.AlternativePaymentChoice
 import com.wingedsheep.sdk.scripting.ConvokePayment
 import com.wingedsheep.sdk.scripting.Duration
+import com.wingedsheep.sdk.scripting.EventPattern
 import com.wingedsheep.sdk.scripting.TimingRule
 import com.wingedsheep.sdk.scripting.effects.DrawCardsEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
@@ -407,9 +408,14 @@ class Strategist(
         }
 
         val pass = legalActions.find { it.actionType == "PassPriority" }
-        val candidates = if (forcedPlay) {
+        val offered = if (forcedPlay) {
             legalActions.filter { it.affordable && !it.hasUnfillableTargetRequirement }
         } else candidatesFrom(legalActions)
+        // Crew activations that buy nothing are set aside before they cost a simulation — see [idleCrew].
+        val idleCrews = if (forcedPlay) emptyList() else offered.mapNotNull { action ->
+            idleCrew(state, action)?.let { action to it }
+        }
+        val candidates = if (idleCrews.isEmpty()) offered else offered.filter { o -> idleCrews.none { it.first === o } }
         // A forced play has to play *something*, so nothing is vetoed there.
         val aimed = if (targetPolarityFromEffect && !forcedPlay) {
             candidates.filterNot { TargetSelection.aimsOnlyAtTheWrongSide(state, it, playerId, intents) }
@@ -435,6 +441,9 @@ class Strategist(
         // Local testing mode only: the candidates that never reached scoring. Reading the panel
         // without them makes the AI look like it never considered a play it in fact discarded.
         val dropped = if (insightSink != null) mutableListOf<AiActionOption>() else null
+        idleCrews.forEach { (action, why) ->
+            dropped?.add(droppedOption(evaluationState, action, action.action, note = "not searched — $why", submittable = false))
+        }
         var searched = 0
         // Leaves whose line starts with a sacrifice-mana activation rather than the action itself —
         // see [sacrificeManaFirst]. Keyed by identity: the leaf is scored as the cast it leads to.
@@ -868,6 +877,36 @@ class Strategist(
         return null
     }
 
+    /**
+     * A graveyard card exiled as the cost *is* the payoff when the ability's effect reads it back
+     * (`CardSource.ExiledAsCost`): Back from the Brink and Dollhouse of Horrors copy it, so the
+     * exile takes the biggest creature offered — highest mana value, then power — rather than the
+     * first one listed. The offer already lists only cards whose cost (Back from the Brink's
+     * "pay its mana cost") is affordable. Null for every other exile cost.
+     */
+    private fun exiledCardPayoffPicks(
+        state: GameState,
+        action: GameAction,
+        info: com.wingedsheep.engine.legalactions.AdditionalCostData,
+        existing: AdditionalCostPayment,
+    ): AdditionalCostPayment? {
+        val activation = action as? ActivateAbility ?: return null
+        if (info.costType != "ExileFromGraveyard" || info.validExileTargets.isEmpty()) return null
+        val card = state.getEntity(activation.sourceId)?.get<CardComponent>() ?: return null
+        val ability = simulator.cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities
+            ?.firstOrNull { it.id == activation.abilityId } ?: return null
+        val readsExiled = com.wingedsheep.ai.engine.knowledge.EffectWalker.leaves(ability.effect).any {
+            it is com.wingedsheep.sdk.scripting.effects.GatherCardsEffect &&
+                it.source == com.wingedsheep.sdk.scripting.effects.CardSource.ExiledAsCost
+        }
+        if (!readsExiled) return null
+        val ranked = info.validExileTargets.sortedWith(
+            compareByDescending<EntityId> { state.getEntity(it)?.get<CardComponent>()?.manaValue ?: 0 }
+                .thenByDescending { state.getEntity(it)?.get<CardComponent>()?.baseStats?.basePower ?: 0 }
+        )
+        return existing.copy(exiledCards = ranked.take(info.exileMinCount.coerceAtLeast(1)))
+    }
+
     /** Whether [action] activates a mana ability whose cost sacrifices its own source. */
     private fun sacrificesItself(state: GameState, action: GameAction): Boolean {
         val activation = action as? ActivateAbility ?: return false
@@ -928,6 +967,40 @@ class Strategist(
      * Mana abilities are excluded either way: activating one on its own is never the AI's move —
      * mana is produced as part of paying for something, by the engine's own auto-tap.
      */
+    /**
+     * Why crewing is certain to buy nothing here, or null when it might.
+     *
+     * Crew may be activated at any time and any number of times, so the enumerator keeps offering
+     * it on a Vehicle that is already a creature, and on a tapped one. Neither activation changes
+     * what the Vehicle can do: crewing a creature makes it the creature it already is, and a tapped
+     * Vehicle crewed neither attacks nor blocks. Both tap the crew for it. The leaf can't tell —
+     * it prices the first as a tapped creature of ours and the second as one more body — and every
+     * priority window paid a simulation to find out (local game log 2026-11-29, turn 11:
+     * Unidentified Hovership crewed twice on the opponent's turn).
+     *
+     * The exception is a crew trigger on our side — "whenever … becomes crewed" (Mobilizer Mech),
+     * which pays out each time a crew ability resolves (CR 702.122e), or "whenever this creature
+     * crews a Vehicle" (Gearshift Ace) — where the activation itself is the point; those keep
+     * their simulation. With the catalog off there is no way to read that, so nothing is set aside.
+     */
+    private fun idleCrew(state: GameState, action: LegalAction): String? {
+        val crew = action.action as? CrewVehicle ?: return null
+        if (!intents.isEnabled) return null
+        val vehicle = state.getEntity(crew.vehicleId) ?: return null
+        val projected = state.projectedState
+        val why = when {
+            vehicle.has<TappedComponent>() -> "a tapped Vehicle neither attacks nor blocks"
+            projected.isCreature(crew.vehicleId) -> "the Vehicle is already a creature"
+            else -> return null
+        }
+        val crewPaysOut = projected.getBattlefieldControlledBy(crew.playerId).any { id ->
+            val name = state.getEntity(id)?.get<CardComponent>()?.name ?: return@any false
+            intents.definition(name)?.script?.triggeredAbilities.orEmpty()
+                .any { it.trigger is EventPattern.BecameCrewedEvent || it.trigger is EventPattern.CrewsEvent }
+        }
+        return why.takeUnless { crewPaysOut }
+    }
+
     private fun candidatesFrom(legalActions: List<LegalAction>): List<LegalAction> =
         if (useMeaningfulFilter) {
             MeaningfulActionFilter.filterMeaningful(legalActions).filter { it.affordable && !it.isManaAbility }
@@ -2321,12 +2394,14 @@ class Strategist(
         }
         val cheapestFirst = SelectionCostPayment.CandidateOrder(
             state, payerId, intents, SelectionCostPayment.discardsByManaValue(state, gameAction, intents),
+            SelectionCostPayment.tapsForPayoff(state, gameAction, intents),
         )
         val xValue = (gameAction as? CastSpell)?.xValue ?: 0
         val discountPicks = if (info.reductionPerPick > 0 && gameAction is CastSpell && !action.hasXCost) {
             costReductionPicks(state, action, gameAction.playerId, info, existing, cheapestFirst)
         } else null
-        val primary = discountPicks ?: SelectionCostPayment.plain(info, existing, cheapestFirst, xValue) ?: when (info.costType) {
+        val payoffPicks = exiledCardPayoffPicks(state, gameAction, info, existing)
+        val primary = discountPicks ?: payoffPicks ?: SelectionCostPayment.plain(info, existing, cheapestFirst, xValue) ?: when (info.costType) {
             // Teamwork N (CR 702.194a): tap as *few* creatures as will clear the total-power
             // threshold, and among equally-few selections the *smallest* bodies — a board with a
             // 5/5 and a 1/1 paying teamwork 1 should turn the 1/1 sideways and keep the better
@@ -2976,7 +3051,7 @@ class Strategist(
             if (state.getEntity(id)?.get<CardComponent>()?.isLand == true) 1 else 0
         }
         return com.wingedsheep.sdk.scripting.AdditionalCostPayment(
-            discardedCards = ranked.take(info.discardCount)
+            discardedCards = SelectionCostPayment.discards(state, info, ranked, info.discardCount)
         )
     }
 

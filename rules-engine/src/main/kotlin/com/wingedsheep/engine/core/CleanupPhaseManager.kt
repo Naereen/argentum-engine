@@ -300,8 +300,11 @@ class CleanupPhaseManager(
         // the same post-untap hook as floating UntilYourNextTurn effects.
         for (member in activeTeam) {
             val protection = result.getEntity(member)?.get<PlayerProtectionComponent>()
-            if (protection?.removeOn == PlayerEffectRemoval.UntilYourNextTurn) {
-                result = result.updateEntity(member) { it.without<PlayerProtectionComponent>() }
+            if (protection != null && protection.grants.any { it.removeOn == PlayerEffectRemoval.UntilYourNextTurn }) {
+                val lasting = protection.expire(PlayerEffectRemoval.UntilYourNextTurn)
+                result = result.updateEntity(member) {
+                    if (lasting == null) it.without<PlayerProtectionComponent>() else it.with(lasting)
+                }
             }
             val cantGainLife = result.getEntity(member)?.get<CantGainLifeComponent>()
             if (cantGainLife?.removeOn == PlayerEffectRemoval.UntilYourNextTurn) {
@@ -901,8 +904,9 @@ class CleanupPhaseManager(
                         else result.with(PlayerHexproofFromComponent(lasting))
                 }
                 val protection = result.get<PlayerProtectionComponent>()
-                if (protection?.removeOn == PlayerEffectRemoval.EndOfTurn) {
-                    result = result.without<PlayerProtectionComponent>()
+                if (protection != null && protection.grants.any { it.removeOn == PlayerEffectRemoval.EndOfTurn }) {
+                    val lasting = protection.expire(PlayerEffectRemoval.EndOfTurn)
+                    result = if (lasting == null) result.without<PlayerProtectionComponent>() else result.with(lasting)
                 }
                 val cantPlayFromHand = result.get<PlayerCantPlayFromHandComponent>()
                 if (cantPlayFromHand?.removeOn == PlayerEffectRemoval.EndOfTurn) {
@@ -1080,8 +1084,17 @@ class CleanupPhaseManager(
                 if (result.has<SurveiledThisTurnComponent>()) {
                     result = result.without<SurveiledThisTurnComponent>()
                 }
-                if (result.has<PermanentsEnteredUnderControlThisTurnComponent>()) {
+                result.get<PermanentsEnteredUnderControlThisTurnComponent>()?.let { thisTurn ->
+                    // Roll this turn's entries into the "last turn" record before clearing them.
+                    val turn = newState.turnNumber
+                    val earlier = result.get<com.wingedsheep.engine.state.components.player.PermanentsEnteredUnderControlLastTurnComponent>()
+                        ?.takeIf { it.turnNumber == turn }?.entries.orEmpty()
                     result = result.without<PermanentsEnteredUnderControlThisTurnComponent>()
+                        .with(
+                            com.wingedsheep.engine.state.components.player.PermanentsEnteredUnderControlLastTurnComponent(
+                                turn, earlier + thisTurn.entries
+                            )
+                        )
                 }
                 if (result.has<PutCounterOnCreatureThisTurnComponent>()) {
                     result = result.without<PutCounterOnCreatureThisTurnComponent>()
@@ -1424,6 +1437,7 @@ class CleanupPhaseManager(
             val remainingDelayed = newState.delayedTriggers.filter { delayed ->
                 // A watcher whose object has become a new object (CR 400.7) can never fire again.
                 if (delayed.watchedObject != null && !newState.isCurrentObject(delayed.watchedObject)) return@filter false
+                if (delayed.watchedRecipientObject != null && !newState.isCurrentObject(delayed.watchedRecipientObject)) return@filter false
                 when (delayed.expiry) {
                     is DelayedTriggerExpiry.EndOfTurn -> false
                     is DelayedTriggerExpiry.EndOfPlayersNextTurn -> {

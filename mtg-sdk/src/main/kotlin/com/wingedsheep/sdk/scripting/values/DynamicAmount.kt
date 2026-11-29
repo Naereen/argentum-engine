@@ -521,12 +521,31 @@ enum class ContextPropertyKey(val description: String) {
      * slot in [com.wingedsheep.engine.handlers.EffectContext].
      */
     PREVENTED_DAMAGE_AMOUNT("the prevented damage"),
+    /**
+     * The damage a prevention effect's rider was applied to — the amount that *would* have been
+     * dealt as it reached that prevention, before any of it was prevented. Differs from
+     * [PREVENTED_DAMAGE_AMOUNT] only when the damage can't be prevented (CR 615.12: the rider still
+     * runs, having prevented 0) or the prevention is partial. Gloom Surgeon: "prevent that damage and
+     * exile that many cards" still exiles for damage that can't be prevented, per its ruling.
+     */
+    WOULD_BE_DAMAGE_AMOUNT("the damage that would be dealt"),
     /** The amount of life gained in the current trigger payload (False Cure, Lich's Mastery). */
     TRIGGER_LIFE_GAINED("the life gained"),
     /** The amount of life lost in the current trigger payload (Lich's Mastery). */
     TRIGGER_LIFE_LOST("the life lost"),
     /** Number of cards exiled as an additional cost (Chill Haunting). */
     ADDITIONAL_COST_EXILED_COUNT("the number of cards exiled"),
+    /**
+     * Number of permanents tapped to pay the resolving spell's additional cost or the resolving
+     * ability's activation cost — "deals damage … equal to three times the number of creatures
+     * tapped this way" (Burn at the Stake, after `Costs.additional.TapPermanentsVariable()`).
+     *
+     * The counting reader of the same recorded tap list `EffectTarget.TappedAsCost(index)` names
+     * one permanent of and `CardSource.TappedAsCost` gathers. Fixed when the cost is paid
+     * (CR 601.2h), so a creature tapped this way that later untaps or leaves still counts. 0 when
+     * nothing was tapped as a cost; convoke taps are not costs of this kind.
+     */
+    TAPPED_AS_COST_COUNT("the number of permanents tapped this way"),
     /**
      * Combined mana value (CR 202.3) of the cards discarded to pay the resolving spell's additional
      * cost or the resolving ability's activation cost — "deals damage equal to the total mana value
@@ -1274,6 +1293,25 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
     @Serializable
     data class DistinctCardTypesInCollections(val collections: List<String>) : DynamicAmount {
         override val description: String = "the number of card types among those cards"
+    }
+
+    /**
+     * Number of distinct *names* among the cards in the named pipeline collections (the union of
+     * every collection, de-duplicated by card name). Cards are read by entity id, so the value
+     * stays correct after the collection moved zones.
+     *
+     * "If you reveal three cards with different names" (Signal the Clans) is
+     * `Compare(DistinctNamesInCollections(found), GTE, 3)`: fewer than three cards found, or two
+     * sharing a name, both leave the count below three.
+     *
+     * Siblings: [DistinctEntitiesInCollections] de-duplicates by entity id (two copies of one card
+     * count twice) and [DistinctCardTypesInCollections] by card type (one card can count several
+     * times) — neither key is a name, and a card contributes exactly one name.
+     */
+    @SerialName("DistinctNamesInCollections")
+    @Serializable
+    data class DistinctNamesInCollections(val collections: List<String>) : DynamicAmount {
+        override val description: String = "the number of different names among those cards"
     }
 
     /**
@@ -2310,6 +2348,29 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
         override val description: String =
             "the number of ${cardType.name.lowercase()}s that entered the battlefield under " +
                 "${player.possessive} control this turn"
+    }
+
+    /**
+     * The number of [cardType] permanents that entered the battlefield under [player]'s control
+     * **last turn** — the immediately preceding turn, whoever's it was — the last-turn sibling of
+     * [CardTypeEnteredUnderControlThisTurn] over the same entry log, with the same counting rules:
+     * the type is judged as the permanent entered (a bestow Aura that later becomes a creature never
+     * counts), and what has happened to it since doesn't matter. [excludeSource] drops the source's
+     * own current object — "another creature" (Ephara, God of the Polis: "if you had another
+     * creature enter the battlefield under your control last turn").
+     *
+     * Backed by `PermanentsEnteredUnderControlLastTurnComponent`, rolled over at cleanup.
+     */
+    @SerialName("CardTypeEnteredUnderControlLastTurn")
+    @Serializable
+    data class CardTypeEnteredUnderControlLastTurn(
+        val player: Player,
+        val cardType: com.wingedsheep.sdk.core.CardType,
+        val excludeSource: Boolean = false
+    ) : DynamicAmount {
+        override val description: String =
+            "the number of ${if (excludeSource) "other " else ""}${cardType.name.lowercase()}s that " +
+                "entered the battlefield under ${player.possessive} control last turn"
     }
 
     /**

@@ -485,6 +485,53 @@
     ]
 }
 
+// Clock of Omens
+{
+    "name": "Clock of Omens",
+    "manaCost": "{4}",
+    "typeLine": "Artifact",
+    "oracleText": "Tap two untapped artifacts you control: Untap target artifact.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Clock of Omens:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomTapPermanents",
+                        "count": 2,
+                        "filter": "artifact"
+                    }
+                },
+                "effect": {
+                    "type": "TapUntap",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "tap": false
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "artifact"
+                        },
+                        "id": "t0"
+                    }
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "110",
+        "rarity": "UNCOMMON",
+        "artist": "Alex Horley-Orlandelli",
+        "flavorText": "Those near the clock don't hear it anymore, but their every movement is in time with its ticking.",
+        "imageUri": "https://cards.scryfall.io/normal/front/0/f/0ffce71b-eb60-4649-a62b-a1b4acaa9d2d.jpg?1783944385"
+    }
+}
+
 // Composite Golem
 {
     "name": "Composite Golem",
@@ -718,6 +765,65 @@
     },
     "colorIdentityOverride": [
         "BLACK"
+    ]
+}
+
+// Door to Nothingness
+{
+    "name": "Door to Nothingness",
+    "manaCost": "{5}",
+    "typeLine": "Artifact",
+    "oracleText": "This artifact enters tapped.\n{W}{W}{U}{U}{B}{B}{R}{R}{G}{G}, {T}, Sacrifice this artifact: Target player loses the game.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Door to Nothingness:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{W}{W}{U}{U}{B}{B}{R}{R}{G}{G}"
+                            }
+                        },
+                        "CostTap",
+                        "CostSacrificeSelf"
+                    ]
+                },
+                "effect": {
+                    "type": "LoseGame",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetPlayer",
+                        "id": "t0"
+                    }
+                ]
+            }
+        ],
+        "replacementEffects": [
+            "EntersTapped"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "115",
+        "rarity": "RARE",
+        "artist": "Puddnhead",
+        "flavorText": "\"All memory of your existence will be wiped from reality. You will die, and no one will mourn.\"\n—Memnarch",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/9/c92ffeae-6b51-4426-a080-b1b065b1290d.jpg?1783944383"
+    },
+    "colorIdentityOverride": [
+        "WHITE",
+        "BLUE",
+        "BLACK",
+        "RED",
+        "GREEN"
     ]
 }
 

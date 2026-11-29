@@ -26,6 +26,7 @@ import com.wingedsheep.engine.core.suspendForDecision
 import com.wingedsheep.engine.handlers.CostHandler
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.TargetFinder
+import com.wingedsheep.engine.mechanics.cost.ExiledCardManaCostPricing
 import com.wingedsheep.engine.mechanics.cost.PlayerCounterPayment
 import com.wingedsheep.engine.mechanics.cost.SacrificeCostAssignment
 import com.wingedsheep.engine.mechanics.cost.VariablePermanentsCost
@@ -56,6 +57,7 @@ internal class ActivationChoicePauses(
     private val manaSolver: ManaSolver,
     private val targetFinder: TargetFinder,
     private val castPermissionUtils: com.wingedsheep.engine.legalactions.utils.CastPermissionUtils,
+    private val amountEvaluator: com.wingedsheep.engine.handlers.DynamicAmountEvaluator,
 ) {
 
     /**
@@ -229,17 +231,25 @@ internal class ActivationChoicePauses(
             sourceId = action.sourceId
         )
         // A mana `{X}` already fixed the count; otherwise the player is free to exile any
-        // number of matching cards (including none) and that count becomes X.
+        // number of matching cards and that count becomes X — at least the ability's minimum X
+        // ("Exile one or more creature cards", Corpseweft: `minimumXValue = 1`), else none is fine.
         val fixedCount = action.xValue
-        val minSelections = fixedCount ?: 0
+        val minimumX = activation.ability.minimumXValue
+        val minSelections = fixedCount ?: minimumX
         val maxSelections = fixedCount ?: exileXCandidates.size
-        val isRealChoice = exileXCandidates.size > minSelections
         // Not a real choice, so no prompt: either the graveyard has nothing matching (X = 0,
-        // legal) or a mana-fixed X consumes every candidate, which CostHandler pays as-is.
+        // legal unless the ability has a minimum — ActivationValidator rejects that) or a
+        // mana-fixed X consumes every candidate, which CostHandler pays as-is. A free X with a
+        // minimum still pauses when the candidates exactly meet it: X is bound by the selection.
+        val isRealChoice = if (fixedCount != null) exileXCandidates.size > fixedCount
+        else exileXCandidates.isNotEmpty()
         if (!isRealChoice) return null
         val prompt = if (fixedCount != null) {
             "Select $fixedCount card${if (fixedCount > 1) "s" else ""} to exile from " +
                 "graveyard for ${sourceName}"
+        } else if (minimumX > 0) {
+            "Select $minimumX or more cards to exile from graveyard for ${sourceName} " +
+                "(X is the number you choose)"
         } else {
             "Select any number of cards to exile from graveyard for ${sourceName} " +
                 "(X is the number you choose)"
@@ -400,15 +410,31 @@ internal class ActivationChoicePauses(
         val exileCandidatesByOwner = costHandler
             .exileCandidatesByOwner(state, exileCost, action.playerId, action.sourceId)
             .values
-        val exileCandidates =
+        val matchingCandidates =
             if (exileCost.singleZone) {
                 exileCandidatesByOwner.filter { it.size >= exileCost.count }.flatten()
             } else {
                 exileCandidatesByOwner.flatten()
             }
-        if (exileCandidates.size <= exileCost.count) return null
+        // "… and pay its mana cost": the card picked sets the price, so only the cards the payer
+        // can afford are offered, and the pick is asked even when one card qualifies — the
+        // activation can't be priced until it is made.
+        val pricedByCard = ExiledCardManaCostPricing.pricesByExiledCard(activation.effectiveCost)
+        val exileCandidates = if (!pricedByCard) matchingCandidates else ExiledCardManaCostPricing.affordable(
+            state, action.playerId, activation.effectiveCost, matchingCandidates, manaSolver,
+            excludeSources = if (activation.effectiveCost.hasTapCost()) setOf(action.sourceId) else emptySet(),
+            spellContext = buildAbilityPaymentContext(
+                activation.cardComponent, state.projectedState, action.sourceId, activation.ability
+            ),
+        )
+        if (pricedByCard && exileCandidates.size < exileCost.count) {
+            return ExecutionResult.error(state, "No card to exile whose mana cost you can pay")
+        }
+        if (!pricedByCard && exileCandidates.size <= exileCost.count) return null
         val plural = if (exileCost.count > 1) "s" else ""
-        val prompt = if (exileCost.exiles) {
+        val prompt = if (exileCost.zone == Zone.STACK) {
+            "Select ${exileCost.count} spell$plural you control to exile for ${sourceName}"
+        } else if (exileCost.exiles) {
             val zoneLabel = if (exileCost.zone == Zone.HAND) "your hand" else "graveyard"
             "Select ${exileCost.count} card$plural to exile from $zoneLabel for ${sourceName}"
         } else {
@@ -750,8 +776,19 @@ internal class ActivationChoicePauses(
             return null
         }
         val controllerTargetReqsExec = activation.targetRequirements.filter { it.chooser == TargetChooser.Controller }
-        if (controllerTargetReqsExec.none { it.effectiveMinCount > 0 }) return null
         val xForTargets = activation.effectiveXValue ?: 0
+        // "Return X target creature cards" (Champion of Stray Souls): the count is X itself, fixed by
+        // the cost pick just made, so read it through the one DynamicTargetCount reading — a static
+        // effectiveMinCount is 0 for an X-counted requirement and would skip the choice entirely.
+        val boundsContext = com.wingedsheep.engine.handlers.EffectContext(
+            sourceId = action.sourceId, controllerId = action.playerId, xValue = xForTargets
+        )
+        val bounds = controllerTargetReqsExec.map { req ->
+            com.wingedsheep.engine.mechanics.targeting.DynamicTargetCount.bounds(req, xForTargets) { amount ->
+                amountEvaluator.evaluate(state, amount, boundsContext)
+            }
+        }
+        if (bounds.none { it.min > 0 }) return null
         val finder = targetFinder
         val pipelineContext = PredicateContext(
             controllerId = action.playerId,
@@ -764,7 +801,8 @@ internal class ActivationChoicePauses(
                 state, req, action.playerId, action.sourceId,
                 targetingSourceType = TargetingSourceType.ACTIVATED_ABILITY, pipelineContext = pipelineContext
             )
-            if (com.wingedsheep.engine.mechanics.targeting.NumericTargetEquality.eligible(state, legal, req).size < req.effectiveMinCount) {
+            val reqBounds = bounds[index]
+            if (com.wingedsheep.engine.mechanics.targeting.NumericTargetEquality.eligible(state, legal, req).size < reqBounds.min) {
                 return ExecutionResult.error(state, "No legal target for ${sourceName}")
             }
             legalTargets[index] = com.wingedsheep.engine.mechanics.targeting.NumericTargetEquality.eligible(state, legal, req)
@@ -772,8 +810,8 @@ internal class ActivationChoicePauses(
                 index = index,
                 description = req.description,
                 mustDifferFromEarlier = req is com.wingedsheep.sdk.scripting.targets.TargetOther,
-                minTargets = req.effectiveMinCount,
-                maxTargets = if (req.unlimited) legal.size else req.count
+                minTargets = reqBounds.min,
+                maxTargets = reqBounds.max ?: if (req.unlimited) legal.size else req.count
             ).withTargetConstraints(state, req, legal)
         }
         val prompt = "Choose ${controllerTargetReqsExec.joinToString(" and ") { it.description }} for ${sourceName}"

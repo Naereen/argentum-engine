@@ -649,6 +649,17 @@ class CombatAdvisor(
         fixMenaceAssignments(state, projected, bestMap, validBlockers, assignedBlockers,
             saved.keys, if (partialChoice) supportedMenace else emptySet())
 
+        // ── Last stand against "can't be blocked unless all creatures defending player controls
+        // block it" (Tromokratis): the passes above read it as unblockable, but when it kills us
+        // the whole board blocking it is the block that saves us. ──
+        if (!partialChoice) {
+            allDefendersLastStand(state, projected, playerId, attackers, bestMap, myLife)?.let { plan ->
+                bestMap = plan.toMutableMap()
+                assignedBlockers.clear()
+                assignedBlockers.addAll(plan.keys)
+            }
+        }
+
         // ── Block tax: a plan we cannot pay for is a plan we would only decline (see
         // [CombatTaxBudget]) ──
         val legal = legalizeBlockerPlan(state, playerId, bestMap, mandatoryBlockerIds)
@@ -662,6 +673,33 @@ class CombatAdvisor(
             state, playerId,
             satisfyUnnamedRequirements(state, projected, playerId, attackers, validBlockers, finalPlan),
         )
+    }
+
+    /**
+     * Facing lethal, try the one block [CombatMath.canBeBlockedBy] never proposes against an attacker
+     * that "can't be blocked unless all creatures defending player controls block it": every
+     * creature we control on it. Adopted only when the engine accepts that declaration and it turns
+     * a lethal combat into a survivable one.
+     */
+    private fun allDefendersLastStand(
+        state: GameState,
+        projected: ProjectedState,
+        playerId: EntityId,
+        attackers: List<EntityId>,
+        plan: Map<EntityId, List<EntityId>>,
+        myLife: Int,
+    ): Map<EntityId, List<EntityId>>? {
+        if (!isLethalThisCombat(state, projected, attackers, plan, myLife, playerId)) return null
+        val registry = cardRegistry ?: return null
+        val ours = projected.getBattlefieldControlledBy(playerId).filter { projected.isCreature(it) }
+        if (ours.isEmpty()) return null
+        return attackers
+            .filter { CombatMath.requiresAllDefendersToBlock(state, projected, it, registry) }
+            .map { attacker -> ours.associateWith { listOf(attacker) } }
+            .firstOrNull { candidate ->
+                !isLethalThisCombat(state, projected, attackers, candidate, myLife, playerId) &&
+                    simulator.simulate(state, blockDeclaration(state, playerId, candidate)) !is SimulationResult.Illegal
+            }
     }
 
     /**
@@ -1496,7 +1534,7 @@ class CombatAdvisor(
         val counterAttackBonus = scored.getOpponents(playerId).maxOfOrNull { opponentId ->
             val opponentBlockers = CombatMath.getOpponentUntappedCreatures(scored, postProjected, opponentId)
             val ourDamageThrough = if (myAttackers.isNotEmpty()) {
-                CombatMath.calculateDamageThroughOptimalBlocking(scored, postProjected, myAttackers, opponentBlockers)
+                CombatMath.calculateDamageThroughOptimalBlocking(scored, postProjected, myAttackers, opponentBlockers, cardRegistry = cardRegistry)
             } else 0
             val opponentLife = scored.lifeTotal(opponentId)
 
@@ -1614,7 +1652,7 @@ class CombatAdvisor(
         // attacking with one (Aesthir Glider) look like it opened the crack-back it never closed.
         val blockers = myBlockers.filterNot { projected.cantBlock(it) }
         return sides.opponents.maxOf { team ->
-            val damage = team.sumOf { CombatMath.estimateNextTurnDamage(state, projected, it, blockers, chumpBlocks, stackOnTramplers) }
+            val damage = team.sumOf { CombatMath.estimateNextTurnDamage(state, projected, it, blockers, chumpBlocks, stackOnTramplers, cardRegistry) }
             val commanderLethal = team.any { opponent ->
                 CombatMath.commanderDamageLethal(
                     state, projected, CombatMath.nextTurnAttackers(state, projected, opponent), playerId, blockers,
@@ -1779,7 +1817,7 @@ class CombatAdvisor(
         if (ourAttackers.isEmpty()) return false
         val theirBlockers = CombatMath.getOpponentUntappedCreatures(state, projected, opponent)
             .filter { it !in deadAttackers && it !in attackers }
-        return CombatMath.isLethalAttack(state, projected, ourAttackers, theirBlockers, state.lifeTotal(opponent))
+        return CombatMath.isLethalAttack(state, projected, ourAttackers, theirBlockers, state.lifeTotal(opponent), cardRegistry)
     }
 
     /**
@@ -2313,7 +2351,7 @@ class CombatAdvisor(
             val blockers = projected.getBattlefieldControlledBy(opponent).filter {
                 projected.isCreature(it) && !projected.cantBlock(it) && untapsInTime(state, projected, it)
             }
-            val through = CombatMath.calculateDamageThroughOptimalBlocking(state, projected, ourAttackers, blockers)
+            val through = CombatMath.calculateDamageThroughOptimalBlocking(state, projected, ourAttackers, blockers, cardRegistry = cardRegistry)
             if (through <= 0) 0.0 else 1.0 / ((life + through - 1) / through)
         } ?: 0.0
         return ThreatAssessment.raceLeadValue(urgency) * raceWeight

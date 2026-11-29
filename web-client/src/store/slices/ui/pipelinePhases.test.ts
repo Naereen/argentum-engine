@@ -355,6 +355,40 @@ describe('enterPhase — sum-gated graveyard exile costs', () => {
     })
   })
 
+  it('an ExileFromStack cost is clicked on the stack, with no zone picker', () => {
+    const captured = captureTargeting(
+      exileCostAction('ExileFromStack', {
+        description: 'Exile an instant or sorcery spell you control',
+        validExileTargets: ['spell'],
+        exileMinCount: 1,
+        exileMaxCount: 1,
+      }),
+    )
+    expect(captured).toMatchObject({
+      validTargets: ['spell'],
+      minTargets: 1,
+      maxTargets: 1,
+      isSacrificeSelection: true,
+      targetDescription: 'Exile an instant or sorcery spell you control',
+    })
+    expect(captured).not.toHaveProperty('targetZone')
+  })
+
+  it('an ExileFromStack cost asks for its pick and submits it as exiled cards', () => {
+    const info = {
+      ...exileCostAction('ExileFromStack', { validExileTargets: ['a', 'b'], exileMinCount: 1, exileMaxCount: 1 }),
+      action: { type: 'ActivateAbility', playerId: 'p1', sourceId: 'nivmagus', abilityId: 'ab' },
+    } as unknown as LegalActionInfo
+    expect(computePhases(info).map((p) => p.type)).toContain('costPayment')
+    const merged = mergeResult(
+      info.action,
+      info,
+      { type: 'costPayment', costType: 'ExileFromStack', selectedTargets: ['b' as never] },
+      {} as never,
+    )
+    expect(merged).toMatchObject({ costPayment: { exiledCards: ['b'] } })
+  })
+
   it('an ExileForTotal cost takes the identical path with its own unit', () => {
     const captured = captureTargeting(
       exileCostAction('ExileForTotal', {
@@ -766,5 +800,73 @@ describe('Discard X cards — exact-X discard picker', () => {
     const info = discardXAction()
     const rest: PipelinePhase[] = [{ type: 'costPayment' }, { type: 'targeting' } as PipelinePhase]
     expect(dropXCountPickerAtZero(rest, info, 0)).toEqual([{ type: 'targeting' }])
+  })
+})
+
+describe('Same-name discard cost picker', () => {
+  it('narrows picks to one name group', () => {
+    const info = castAction({
+      description: 'Activate Sphinx of the Chimes',
+      additionalCostInfo: {
+        costType: 'DiscardCard',
+        description: 'Discard two nonland cards with the same name',
+        validDiscardTargets: ['bear1', 'bear2', 'shock1', 'shock2'],
+        discardCount: 2,
+        discardSelectionGroups: [['bear1', 'bear2'], ['shock1', 'shock2']],
+      },
+    })
+    let captured: Record<string, unknown> | null = null
+    const store = {
+      startTargeting: (arg: Record<string, unknown>) => { captured = arg },
+    } as unknown as Parameters<typeof enterPhase>[3]
+    enterPhase({ type: 'costPayment' }, info, info.action, store, undefined)
+    expect(captured).toMatchObject({
+      minTargets: 2,
+      maxTargets: 2,
+      isDiscardSelection: true,
+      selectionGroups: [['bear1', 'bear2'], ['shock1', 'shock2']],
+      targetDescription: 'Discard two nonland cards with the same name',
+    })
+  })
+})
+
+describe('Tap any number of creatures — variable tap picker', () => {
+  function tapVariableAction(): LegalActionInfo {
+    return castAction({
+      description: 'Cast Burn at the Stake',
+      additionalCostInfo: {
+        costType: 'TapVariable',
+        description: 'Tap any number of untapped creatures you control',
+        validTapTargets: ['a', 'b', 'c'],
+        tapCount: 0,
+      },
+    })
+  }
+
+  it('lets the caster tap none up to every untapped creature', () => {
+    const info = tapVariableAction()
+    let captured: Record<string, unknown> | null = null
+    const store = {
+      startTargeting: (arg: Record<string, unknown>) => { captured = arg },
+    } as unknown as Parameters<typeof enterPhase>[3]
+    enterPhase({ type: 'costPayment' }, info, info.action, store, undefined)
+    expect(captured).toMatchObject({
+      validTargets: ['a', 'b', 'c'],
+      minTargets: 0,
+      maxTargets: 3,
+      isTapPermanentSelection: true,
+      targetDescription: 'Tap any number of untapped creatures you control',
+    })
+  })
+
+  it('pays through the variable-count permanent channel', () => {
+    const info = tapVariableAction()
+    const merged = mergeResult(
+      info.action as never,
+      info,
+      { type: 'costPayment', costType: 'TapVariable', selectedTargets: ['a' as never, 'c' as never] },
+      {} as never,
+    )
+    expect(merged).toMatchObject({ additionalCostPayment: { variableCostPermanents: ['a', 'c'] } })
   })
 })

@@ -307,7 +307,9 @@ class ObjectTriggerSubject internal constructor(
      * "deals damage [to [to]]". [batch] is the "one or more" template (CR 603.2c): on an observer
      * ([TriggerBinding.ANY]) "one or more … are dealt damage", on [self] "this deals damage to one
      * or more creatures" (Briarbridge Patrol) — once per batch, not per recipient; [requireExcess]
-     * is "excess damage". Combat damage is [dealsCombatDamage].
+     * is "excess damage"; [perInstruction] fires once per damage instruction ("whenever an
+     * instant or sorcery spell you control deals damage", Blaze Commando). Combat damage is
+     * [dealsCombatDamage].
      */
     fun dealsDamage(
         to: Recipient = Recipient.Any,
@@ -315,6 +317,7 @@ class ObjectTriggerSubject internal constructor(
         requireExcess: Boolean = false,
         batch: Boolean = false,
         requires: Set<DamagePredicate> = emptySet(),
+        perInstruction: Boolean = false,
     ): TriggerSpec = spec(
         DealsDamageEvent(
             damageType = damageType,
@@ -323,6 +326,7 @@ class ObjectTriggerSubject internal constructor(
             requires = requires,
             requireExcess = requireExcess,
             batch = batch,
+            perInstruction = perInstruction,
         )
     )
 
@@ -343,19 +347,21 @@ class ObjectTriggerSubject internal constructor(
      * Obliterator). Under [Triggers.a] / [Triggers.another] the subject filter picks the damaged
      * permanent, which becomes the triggering entity ("whenever a creature an opponent controls
      * with a bounty counter on it is dealt damage, destroy it"); that observer form takes no [by].
+     * [damageType] keeps only combat or noncombat damage — "whenever this is dealt combat damage"
+     * (Wall of Essence) is `isDealtDamage(damageType = DamageType.Combat)`.
      */
-    fun isDealtDamage(by: GameObjectFilter? = null): TriggerSpec {
+    fun isDealtDamage(by: GameObjectFilter? = null, damageType: DamageType = DamageType.Any): TriggerSpec {
         if (binding == TriggerBinding.ANY || binding == TriggerBinding.OTHER) {
             require(by == null) {
                 "Triggers.a/another(…).isDealtDamage() can't filter the damage source"
             }
-            return spec(DamageReceivedEvent(recipient = filterOrAny))
+            return spec(DamageReceivedEvent(recipient = filterOrAny, damageType = damageType))
         }
         unfiltered("isDealtDamage")
         require(by == null || binding == TriggerBinding.SELF) {
             "Triggers.attached.isDealtDamage() can't filter the damage source"
         }
-        return spec(DamageReceivedEvent(source = by))
+        return spec(DamageReceivedEvent(source = by, damageType = damageType))
     }
 
     /**
@@ -389,10 +395,12 @@ class ObjectTriggerSubject internal constructor(
     fun becomesUntapped(): TriggerSpec = spec(UntapEvent(filter = filter))
 
     /**
-     * "Whenever you tap this land for mana" — a *non-mana* rider on the land's own mana ability
-     * (Forbidden Orchard). It fires however the land was tapped to pay (manual activation or
-     * auto-pay) and goes on the stack, so it may target. A rider that *adds* mana is a triggered
-     * mana ability (CR 605.1b) — author that as `AdditionalManaOnSourceTap`.
+     * "Whenever you tap this land / creature for mana" — a *non-mana* rider on the permanent's own
+     * {T} mana ability (Forbidden Orchard, Zhur-Taa Druid). Under [Triggers.self] it names no
+     * permanent type: the source is the permanent, whatever it is. It fires however the permanent
+     * was tapped to pay (manual activation or auto-pay) and goes on the stack, so it may target.
+     * A rider that *adds* mana is a triggered mana ability (CR 605.1b) — author that as
+     * `AdditionalManaOnSourceTap`.
      *
      * Under [Triggers.attached] it is "Whenever enchanted / fortified land is tapped for mana"
      * (C.A.M.P.) — by *any* player, since the passive voice names no tapper. The resolving effect
@@ -402,8 +410,12 @@ class ObjectTriggerSubject internal constructor(
     fun tappedForMana(): TriggerSpec {
         only("tappedForMana", TriggerBinding.SELF, TriggerBinding.ATTACHED)
         unfiltered("tappedForMana")
-        val tapper = if (binding == TriggerBinding.ATTACHED) Player.Each else Player.You
-        return spec(PermanentTappedForMana(player = tapper, permanentFilter = GameObjectFilter.Land))
+        // ATTACHED is "enchanted / fortified land"; SELF is this permanent, land or not.
+        return if (binding == TriggerBinding.ATTACHED) {
+            spec(PermanentTappedForMana(player = Player.Each, permanentFilter = GameObjectFilter.Land))
+        } else {
+            spec(PermanentTappedForMana(player = Player.You, permanentFilter = null))
+        }
     }
 
     /**
@@ -629,6 +641,9 @@ class ObjectTriggerSubject internal constructor(
 
     /** "connives" (CR 701.50) — a real connive only, not the Teo looting shape. */
     fun connives(): TriggerSpec = spec(ConnivedEvent(filter = filter))
+
+    /** "fights" (CR 701.14) — once per creature that fights; the fighter is the triggering entity. */
+    fun fights(): TriggerSpec = spec(FoughtEvent(filter = filterOrAny))
 
     /**
      * The subject (an Aura or Equipment) "becomes attached to" a permanent matching [to] (CR 603.2f).

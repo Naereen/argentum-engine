@@ -104,10 +104,12 @@ const SELECTION_COST_TYPES: readonly string[] = [
   'SacrificeVariable',
   'TapPermanents',
   'TapForCostReduction',
+  'TapVariable',
   'BouncePermanent',
   'DiscardCard',
   'ExileFromGraveyard',
   'ExileFromHand',
+  'ExileFromStack',
   'CollectEvidence',
   'ExileForTotal',
   'ExileFromZone',
@@ -567,9 +569,14 @@ export function mergeResult(
         if (costType === 'Conspire') {
           return { ...action, conspiredCreatures: selectedTargets }
         }
-        // Teamwork (CR 702.194a) and "sacrifice any number of Spirits" (Devouring Greed) pay
-        // through the shared variable-count permanent channel.
-        if (costType === 'TapForTotalPower' || costType === 'SacrificeVariable') {
+        // Teamwork (CR 702.194a), "sacrifice any number of Spirits" (Devouring Greed) and "tap any
+        // number of untapped creatures you control" (Burn at the Stake) pay through the shared
+        // variable-count permanent channel.
+        if (
+          costType === 'TapForTotalPower' ||
+          costType === 'SacrificeVariable' ||
+          costType === 'TapVariable'
+        ) {
           return {
             ...action,
             additionalCostPayment: {
@@ -591,6 +598,7 @@ export function mergeResult(
               : costType === 'BouncePermanent'
                 ? { bouncedPermanents: selectedTargets }
                 : costType === 'ExileFromGraveyard' || costType === 'ExileFromHand' ||
+                    costType === 'ExileFromStack' ||
                     costType === 'CollectEvidence' ||
                     costType === 'ExileForTotal'
                   ? { exiledCards: selectedTargets }
@@ -633,6 +641,7 @@ export function mergeResult(
               : costType === 'BouncePermanent'
                 ? { bouncedPermanents: selectedTargets }
                 : costType === 'ExileFromGraveyard' || costType === 'ExileFromHand' ||
+                    costType === 'ExileFromStack' ||
                     costType === 'Craft' ||
                     costType === 'CollectEvidence' || costType === 'ExileForTotal'
                   ? { exiledCards: selectedTargets }
@@ -1003,6 +1012,16 @@ export function enterPhase(
           flags.isTapPermanentSelection = true
           flags.targetDescription = costInfo.description
           break
+        // "Tap any number of untapped creatures you control" (Burn at the Stake): from the floor
+        // (usually none) up to every candidate.
+        case 'TapVariable':
+          validTargets = [...(costInfo.validTapTargets ?? [])]
+          minTargets = costInfo.tapCount ?? 0
+          maxTargets = validTargets.length
+          flags.isSacrificeSelection = true
+          flags.isTapPermanentSelection = true
+          flags.targetDescription = costInfo.description
+          break
         case 'SacrificeVariable': {
           validTargets = [...(costInfo.validSacrificeTargets ?? [])]
           // "Sacrifice X creatures": exactly the X the xSelection phase put on the action.
@@ -1111,6 +1130,11 @@ export function enterPhase(
           flags.isDiscardSelection = true
           // An exact X reads "Select card to discard (0/2)"; only a range names the cost.
           if (xCount == null && costInfo.discardMaxCount != null) flags.targetDescription = costInfo.description
+          // Same-name discard: once a card is picked, only cards of its name stay selectable.
+          if (costInfo.discardSelectionGroups) {
+            flags.selectionGroups = costInfo.discardSelectionGroups
+            flags.targetDescription = costInfo.description
+          }
           break
         }
         case 'ExileFromGraveyard':
@@ -1123,6 +1147,15 @@ export function enterPhase(
           flags.sourceCardName = actionInfo.description
             .replace(/^Cast /, '')
             .replace(/^Activate /, '')
+          break
+        // "Exile an instant or sorcery spell you control" (Nivmagus Elemental): the spells are
+        // clicked where they sit, on the stack, so no zone picker is named.
+        case 'ExileFromStack':
+          validTargets = [...(costInfo.validExileTargets ?? [])]
+          minTargets = costInfo.exileMinCount ?? 1
+          maxTargets = costInfo.exileMaxCount ?? costInfo.validExileTargets?.length ?? 1
+          flags.isSacrificeSelection = true
+          flags.targetDescription = costInfo.description
           break
         case 'ExileFromHand':
           validTargets = [...(costInfo.validExileTargets ?? [])]

@@ -3,6 +3,7 @@ package com.wingedsheep.engine.mechanics.stack
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.stack.*
 import com.wingedsheep.sdk.core.Color
@@ -36,11 +37,10 @@ internal class EntersWithChoicePrompt(
         // A number chosen at random has no chooser; it is drawn as the permanent enters
         // (EntersWithReplacements.applyFromDefinition), so there is nothing to ask.
         if (choice.atRandom) return null
-        val chooserId = when (choice.chooser) {
-            com.wingedsheep.sdk.scripting.references.Player.AnOpponent ->
-                state.getOpponents(controllerId).firstOrNull() ?: controllerId
-            else -> controllerId
-        }
+        val entry = com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements
+        val chooserId = entry.entersChoiceChooser(
+            state, controllerId, choice, state.getEntity(spellId)?.chosenOpponent()
+        ) ?: return promptOpponentOfYourChoice(state, spellId, controllerId, ownerId, cardComponent, choice)
 
         return when (choice.choiceType) {
             ChoiceType.COLOR ->
@@ -60,11 +60,46 @@ internal class EntersWithChoicePrompt(
                 promptBasicLandType(state, spellId, controllerId, ownerId, cardComponent, chooserId)
             ChoiceType.OPPONENT ->
                 promptOpponent(state, spellId, controllerId, ownerId, cardComponent, chooserId)
+            ChoiceType.PLAYER ->
+                promptPlayer(state, spellId, controllerId, ownerId, cardComponent, chooserId)
             ChoiceType.CARD_NAME ->
                 promptCardName(state, spellId, controllerId, ownerId, cardComponent, choice, chooserId)
             ChoiceType.NUMBER ->
                 promptNumber(state, spellId, controllerId, ownerId, cardComponent, choice, chooserId)
         }
+    }
+
+    /**
+     * "An opponent of your choice" makes [choice] (Tribute, CR 702.104a) and there are several: the
+     * controller picks one first. The resumer records the pick under [ChoiceSlot.OPPONENT] and then
+     * asks [choice] of that opponent ([EntersWithChoiceSpellContinuation.forChoice]).
+     */
+    private fun promptOpponentOfYourChoice(
+        state: GameState,
+        spellId: EntityId,
+        controllerId: EntityId,
+        ownerId: EntityId,
+        cardComponent: CardComponent,
+        choice: EntersWithChoice,
+    ): ExecutionResult {
+        val opponentIds = state.getOpponents(controllerId)
+        val continuation = EntersWithChoiceSpellContinuation(
+            spellId = spellId,
+            controllerId = controllerId,
+            ownerId = ownerId,
+            choiceType = ChoiceType.OPPONENT,
+            playerIds = opponentIds,
+            forChoice = choice.choiceType
+        )
+        return state.suspendForDecision(
+            question = { decisionId ->
+                com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements.opponentOfYourChoiceQuestion(
+                    state, decisionId, controllerId, opponentIds,
+                    DecisionContext(sourceId = spellId, sourceName = cardComponent.name, phase = DecisionPhase.RESOLUTION)
+                )
+            },
+            answer = continuation
+        )
     }
 
     private fun promptColor(
@@ -93,7 +128,9 @@ internal class EntersWithChoicePrompt(
                         sourceName = cardComponent.name,
                         phase = DecisionPhase.RESOLUTION
                     ),
-                    availableColors = Color.entries.toSet() - choice.excludedColors
+                    availableColors = Color.entries.toSet() - choice.excludedColors,
+                    maxColors = choice.colorCount,
+                    minColors = choice.colorCount
                 )
             },
             answer = continuation
@@ -290,6 +327,46 @@ internal class EntersWithChoicePrompt(
         )
     }
 
+    /** "As this enters, choose a player" — any player, the chooser included (Stuffy Doll). */
+    private fun promptPlayer(
+        state: GameState,
+        spellId: EntityId,
+        controllerId: EntityId,
+        ownerId: EntityId,
+        cardComponent: CardComponent,
+        chooserId: EntityId
+    ): ExecutionResult {
+        val playerIds = state.activePlayers
+        val playerNames = playerIds.map { pid ->
+            state.getEntity(pid)
+                ?.get<com.wingedsheep.engine.state.components.identity.PlayerComponent>()?.name
+                ?: "Player ${pid.value}"
+        }
+        val continuation = EntersWithChoiceSpellContinuation(
+            spellId = spellId,
+            controllerId = controllerId,
+            ownerId = ownerId,
+            choiceType = ChoiceType.PLAYER,
+            playerIds = playerIds
+        )
+        return state.suspendForDecision(
+            question = { decisionId ->
+                ChooseOptionDecision(
+                    id = decisionId,
+                    playerId = chooserId,
+                    prompt = "Choose a player",
+                    context = DecisionContext(
+                        sourceId = spellId,
+                        sourceName = cardComponent.name,
+                        phase = DecisionPhase.RESOLUTION
+                    ),
+                    options = playerNames
+                )
+            },
+            answer = continuation
+        )
+    }
+
     private fun promptOpponent(
         state: GameState,
         spellId: EntityId,
@@ -302,7 +379,7 @@ internal class EntersWithChoicePrompt(
         // are made before the permanent enters. We surface the opponent prompt now so
         // the chosen opponent is durably recorded in [CastChoicesComponent]. In a 1v1
         // game this collapses to a forced choice but the prompt is still surfaced.
-        val opponentIds = state.turnOrder.filter { it != chooserId }
+        val opponentIds = state.getOtherPlayers(chooserId)
         if (opponentIds.isEmpty()) return null
         val opponentNames = opponentIds.map { pid ->
             state.getEntity(pid)
@@ -314,7 +391,7 @@ internal class EntersWithChoicePrompt(
             controllerId = controllerId,
             ownerId = ownerId,
             choiceType = ChoiceType.OPPONENT,
-            opponentIds = opponentIds
+            playerIds = opponentIds
         )
         return state.suspendForDecision(
             question = { decisionId ->
@@ -423,10 +500,13 @@ internal class EntersWithChoicePrompt(
  * other than red" when the choice excludes colors (the Thriving lands). The exclusion itself is
  * enforced by the decision's `availableColors`; this only keeps the prompt honest about it.
  */
-internal fun colorChoicePrompt(choice: EntersWithChoice): String =
-    if (choice.excludedColors.isEmpty()) {
-        "Choose a color"
+internal fun colorChoicePrompt(choice: EntersWithChoice): String {
+    val what = if (choice.colorCount == 1) "a color"
+        else "${com.wingedsheep.sdk.scripting.util.numberToWord(choice.colorCount)} colors"
+    return if (choice.excludedColors.isEmpty()) {
+        "Choose $what"
     } else {
-        "Choose a color other than " +
+        "Choose $what other than " +
             choice.excludedColors.sortedBy { it.ordinal }.joinToString(" or ") { it.displayName.lowercase() }
     }
+}

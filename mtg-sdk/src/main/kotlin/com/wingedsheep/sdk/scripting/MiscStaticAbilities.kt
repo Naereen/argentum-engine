@@ -259,11 +259,13 @@ data class CompositeStaticAbility(
  *   If the source has no chosen color, no mana is added (per Oracle ruling). Ignored when
  *   [anyColor] is true.
  * @property amount How much additional mana to produce (evaluated dynamically)
- * @property anyColor When true, the bonus is mana of any color the controller chooses
- *   (a real choice made each time the land is tapped) rather than a fixed/aura-chosen color.
- *   Used by Fertile Ground ("adds an additional one mana of any color"). On a manual tap the
- *   controller is prompted for the color; when auto-tapping for a cost the solver treats the
- *   bonus as flexible and supplies whatever color the cost needs.
+ * @property anyColor When true, each unit of the bonus is mana of any color the controller
+ *   chooses (a real choice made each time the land is tapped, unit by unit) rather than a
+ *   fixed/aura-chosen color — so an [amount] above one is "in any combination of colors".
+ *   Used by Fertile Ground ("adds an additional one mana of any color") and Market Festival
+ *   ("an additional two mana in any combination of colors"). On a manual tap the controller is
+ *   prompted for each unit's color; when auto-tapping for a cost the solver treats every unit
+ *   as flexible and supplies whatever colors the cost needs.
  *
  * The aura is the source of the bonus mana (CR 106.3): a snow aura's bonus is snow mana and pays
  * `{S}` (Glittering Frost), whatever the land is.
@@ -276,7 +278,13 @@ data class AdditionalManaOnTap(
     val anyColor: Boolean = false
 ) : StaticAbility {
     override val description: String =
-        if (anyColor) "Whenever enchanted land is tapped for mana, its controller adds an additional one mana of any color"
+        if (anyColor) {
+            val fixed = (amount as? DynamicAmount.Fixed)?.amount
+            val words = listOf("zero", "one", "two", "three", "four", "five")
+            if (fixed == 1) "Whenever enchanted land is tapped for mana, its controller adds an additional one mana of any color"
+            else if (fixed != null && fixed in words.indices) "Whenever enchanted land is tapped for mana, its controller adds an additional ${words[fixed]} mana in any combination of colors"
+            else "Whenever enchanted land is tapped for mana, its controller adds additional mana in any combination of colors"
+        }
         else "Whenever enchanted land is tapped for mana, its controller adds additional mana"
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newAmount = amount.applyTextReplacement(replacer)
@@ -898,6 +906,22 @@ data object LookAtFaceDownCreatures : StaticAbility {
 }
 
 /**
+ * "You may look at cards exiled with this creature." — whoever controls the source may look at the
+ * face-down cards in its linked-exile pile (`LinkedExileComponent`), and once a player has been
+ * allowed to look at such a card they keep the look for as long as it stays exiled, even after they
+ * lose control of the source or it leaves the battlefield (Bane Alley Broker ruling, 2013-01-24).
+ *
+ * Distinct from `MoveCollectionEffect.lookableInExile`, a one-shot stamp for the player who exiled
+ * the card at move time: this is a static of the permanent, so a player who gains control of it
+ * starts looking at its whole pile. Used for Bane Alley Broker.
+ */
+@SerialName("MayLookAtLinkedExile")
+@Serializable
+data object MayLookAtLinkedExile : StaticAbility {
+    override val description: String = "You may look at cards exiled with this permanent."
+}
+
+/**
  * Your opponents play with their hands revealed.
  * Used for Seer's Vision and similar "opponents reveal hands" enchantments.
  *
@@ -973,6 +997,20 @@ data object PlayersPlayWithHandsRevealed : StaticAbility {
  * It is armed only when the cast goes through this permission, and catches a countered or
  * fizzled spell as well as a resolved one.
  *
+ * When [costModification] is non-null, a cast through this permission is priced with that cost
+ * change on top of its mana cost — the "if you pay {1} more to cast it for each other creature card
+ * in your graveyard" of Risen Executioner is
+ * `costModification = CostModification.IncreaseGenericBy(CostReductionSource.Dynamic(DynamicAmounts.count(Player.You, Zone.GRAVEYARD, GameObjectFilter.Creature.notSourceItself())))`.
+ * It is a cost increase (CR 601.2f), not an additional cost, so reductions apply after it and it is
+ * owed only by a cast this permission authorizes: a hand cast never pays it. The amount is read with
+ * the card itself as the source, so `notSourceItself()` excludes it ("other") even though it still
+ * sits in the graveyard while the cast is priced. It is the permission-scoped sibling of a
+ * [ModifySpellCost] on [SpellCostTarget.SelfCast], which every cast of the card pays; it reuses
+ * that type's [CostModification] vocabulary rather than adding a second one. A cast another
+ * permission also authorizes (a graveyard-cast grant, Muldrotha) goes through that one untaxed —
+ * each permission is its own authorization, and the caster picks one. Exclusive with [alternativeManaCost] (a
+ * priced permission names its whole price) and [castUsing]; never [CostModification.IncreaseLife].
+ *
  * @property zones The zones from which this card may be cast.
  * @property condition Optional gate; null = always available.
  * @property additionalCost Optional additional cost required alongside the card's mana cost (or
@@ -983,6 +1021,8 @@ data object PlayersPlayWithHandsRevealed : StaticAbility {
  *   this permission; null = the card's own mana cost.
  * @property exileCastThisWay Where an instant or sorcery cast through this permission goes instead
  *   of its owner's graveyard; [CastThisWayExile.NONE] = no rider.
+ * @property costModification The cost change a cast through this permission is priced with; null =
+ *   none.
  */
 @SerialName("MayCastSelfFromZones")
 @Serializable
@@ -992,11 +1032,21 @@ data class MayCastSelfFromZones(
     val additionalCost: AdditionalCost? = null,
     val castUsing: Keyword? = null,
     val alternativeManaCost: ManaCost? = null,
-    val exileCastThisWay: CastThisWayExile = CastThisWayExile.NONE
+    val exileCastThisWay: CastThisWayExile = CastThisWayExile.NONE,
+    val costModification: CostModification? = null,
 ) : StaticAbility {
     init {
         require(castUsing == null || alternativeManaCost == null) {
             "MayCastSelfFromZones: castUsing names its own price; it can't also carry an alternativeManaCost"
+        }
+        require(costModification == null || alternativeManaCost == null) {
+            "MayCastSelfFromZones: an alternativeManaCost names the whole price; it can't also carry a costModification"
+        }
+        require(costModification == null || castUsing == null) {
+            "MayCastSelfFromZones: a castUsing cast is priced by its keyword's cost; it can't also carry a costModification"
+        }
+        require(costModification !is CostModification.IncreaseLife) {
+            "MayCastSelfFromZones: costModification prices mana; a life payment belongs in additionalCost"
         }
     }
 
@@ -1010,6 +1060,7 @@ data class MayCastSelfFromZones(
             append(" rather than paying its mana cost")
         } else if (additionalCost != null) append(" by ${additionalCost.description.lowercase()} in addition to paying its other costs")
         if (condition != null && alternativeManaCost == null) append(" ${condition.description}")
+        if (costModification != null) append(" if you pay ${describeCostChange(costModification)} to cast it")
         append(".")
         when (exileCastThisWay) {
             CastThisWayExile.NONE -> {}
@@ -1023,9 +1074,30 @@ data class MayCastSelfFromZones(
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newCondition = condition?.applyTextReplacement(replacer)
         val newAdditionalCost = additionalCost?.applyTextReplacement(replacer)
-        return if (newCondition !== condition || newAdditionalCost !== additionalCost) {
-            copy(condition = newCondition, additionalCost = newAdditionalCost)
+        val newCostModification = costModification?.applyTextReplacement(replacer)
+        return if (newCondition !== condition || newAdditionalCost !== additionalCost ||
+            newCostModification !== costModification
+        ) {
+            copy(condition = newCondition, additionalCost = newAdditionalCost, costModification = newCostModification)
         } else this
+    }
+
+    private fun describeCostChange(m: CostModification): String = when (m) {
+        is CostModification.IncreaseGeneric -> "{${m.amount}} more"
+        is CostModification.IncreaseGenericBy -> "{X} more, where X is ${m.source.description},"
+        is CostModification.IncreaseColored -> "${m.symbols} more"
+        is CostModification.IncreaseManaPerUnit -> "${m.symbols} more for each ${m.countSource.description}"
+        is CostModification.IncreaseGenericPerOtherSpellThisTurn ->
+            "{${m.amountPerSpell}} more for each other spell you've cast this turn"
+        is CostModification.IncreaseGenericIfAnyTargetMatches ->
+            "{${m.amount}} more if it targets ${m.filter.description}"
+        is CostModification.ReduceGeneric -> "{${m.amount}} less"
+        is CostModification.ReduceGenericBy -> "{X} less, where X is ${m.source.description},"
+        is CostModification.ReduceColored -> "${m.symbols} less"
+        is CostModification.ReduceColoredPerUnit -> "${m.symbols} less for each ${m.countSource.description}"
+        is CostModification.ReduceColoredIfAnyTargetMatches ->
+            "${m.symbols} less if it targets ${m.filter.description}"
+        is CostModification.IncreaseLife -> "${m.amount} life"
     }
 }
 
@@ -2002,10 +2074,16 @@ data class UntapFilteredDuringOtherUntapSteps(
  * The engine checks for this static ability during the untap step. When the active player is not
  * the controller of a permanent with this ability, only that single permanent untaps — unlike
  * [UntapDuringOtherUntapSteps], which untaps every permanent its controller controls.
+ *
+ * A [ProjectedStaticAbility]: the untap step reads it off each permanent's projected statics, so a
+ * permanent that is *granted* it untaps just like one printed with it — Urban Burgeoning's
+ * "Enchanted land has 'Untap this land during each other player's untap step'" is
+ * `GrantStaticAbility(UntapSelfDuringOtherUntapSteps, Filters.EnchantedCreature)` — and a
+ * permanent that loses all its abilities stops untapping.
  */
 @SerialName("UntapSelfDuringOtherUntapSteps")
 @Serializable
-data object UntapSelfDuringOtherUntapSteps : StaticAbility {
+data object UntapSelfDuringOtherUntapSteps : ProjectedStaticAbility {
     override val description: String = "Untap this permanent during each other player's untap step"
 }
 

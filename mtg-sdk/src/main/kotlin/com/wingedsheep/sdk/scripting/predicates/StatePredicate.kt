@@ -400,7 +400,11 @@ sealed interface StatePredicate {
      * [IsTriggeringEntity]); this is the general form for every other reference.
      *
      * A reference that resolves to nothing matches nothing (so `Not(IsEntity(..))` excludes
-     * nothing). Inert in group/projection and trigger-gating contexts, which carry no references.
+     * nothing). A filter that outlives its resolution — a prevention shield, a "can't block this
+     * turn" group — has the reference pinned to the object it names as the effect resolves
+     * (Terrifying Presence: "prevent all combat damage that would be dealt by creatures other
+     * than target creature this turn"); otherwise it is inert in group/projection and
+     * trigger-gating contexts, which carry no references.
      */
     @SerialName("IsEntity")
     @Serializable
@@ -1293,6 +1297,24 @@ sealed interface StatePredicate {
         override val description: String = "paired"
     }
 
+    /**
+     * Is soulbond-paired (CR 702.95b) with a creature matching [partner] — the relational sibling
+     * of [IsPaired]: "can't attack or block unless it's paired with a creature with soulbond"
+     * (Flowering Lumberknot, `partner = Creature.withKeyword(SOULBOND)`), and, with
+     * `partner = Any.withStatePredicate(IsEntity(target))`, "the creature paired with
+     * the target" (Joint Assault's "that creature also gets +2/+2").
+     *
+     * Reads the live link like [IsPaired], so a partner that has left the battlefield counts as
+     * no partner at once (CR 702.95e). [partner] is matched against the projected partner with
+     * the asking ability's context. Fails closed in the group/projection and trigger-gating
+     * contexts that can't evaluate a nested filter.
+     */
+    @SerialName("IsPairedWith")
+    @Serializable
+    data class IsPairedWith(val partner: GameObjectFilter) : Entity {
+        override val description: String = "paired with ${partner.description}"
+    }
+
     // =============================================================================
     // Equipment / Auras (Entity)
     // =============================================================================
@@ -1408,6 +1430,29 @@ sealed interface StatePredicate {
     @Serializable
     data class AttachedTo(val filter: com.wingedsheep.sdk.scripting.GameObjectFilter) : Entity {
         override val description: String = "attached to ${filter.description}"
+    }
+
+    /**
+     * Has at least one permanent attached that matches [filter] — the inverse direction of
+     * [AttachedTo]: the candidate is the *host*, and [filter] is evaluated against each Aura,
+     * Equipment or Fortification attached to it (read from the candidate's `AttachmentsComponent`).
+     * [IsEquipped] and [IsEnchanted] are the fixed-filter special cases; use this one when the
+     * attachment itself needs a constraint the adjectives can't spell.
+     *
+     * Chains through two attachments: with [filter] = `IsAttachedToBySource`, the candidate is
+     * "the permanent that the permanent this source is attached to is attached to" — Artificer's
+     * Hex's "if enchanted Equipment is attached to a creature, destroy that creature" is the
+     * creature matching `Creature.hasAttached(Any.attachedToBySource())`.
+     *
+     * The "you" of any controller predicate in [filter] is the controller supplied in the
+     * evaluation context. False if nothing is attached to the candidate. Not evaluated during
+     * group-static layer projection (like [AttachedTo]); target, condition and group-effect
+     * contexts only.
+     */
+    @SerialName("HasAttached")
+    @Serializable
+    data class HasAttached(val filter: com.wingedsheep.sdk.scripting.GameObjectFilter) : Entity {
+        override val description: String = "with ${filter.description} attached"
     }
 
     /**
@@ -1702,13 +1747,33 @@ sealed interface StatePredicate {
      *    `Not(WasCast())` on a battlefield-entry `RedirectZoneChange`: the entering object is still
      *    the resolving spell when it was cast, and carries no cast origin otherwise.
      *
+     * [nthSpellThisTurn] narrows the cast to its position in the turn's cast order, counting every
+     * player's spells (1-indexed; the storm count plus one): Second Guess's "counter target spell
+     * that's the second spell cast this turn" is `WasCast(nthSpellThisTurn = 2)`. A copy that
+     * wasn't cast has no position, and neither does a later copy of the Nth spell.
+     *
      * Stack-only: a permanent's "was cast" history is the `WasCast` / `WasCastFromZone`
      * [com.wingedsheep.sdk.scripting.conditions] family instead.
      */
     @SerialName("WasCast")
     @Serializable
-    data class WasCast(val fromZone: com.wingedsheep.sdk.core.Zone? = null) : Entity {
-        override val description: String = if (fromZone == null) "cast" else "cast from ${fromZone.displayName}"
+    data class WasCast(
+        val fromZone: com.wingedsheep.sdk.core.Zone? = null,
+        val nthSpellThisTurn: Int? = null,
+    ) : Entity {
+        init {
+            require(nthSpellThisTurn == null || nthSpellThisTurn >= 1) { "nthSpellThisTurn is 1-indexed" }
+        }
+
+        override val description: String = buildString {
+            append(if (fromZone == null) "cast" else "cast from ${fromZone.displayName}")
+            if (nthSpellThisTurn != null) append(" as the ${ordinal(nthSpellThisTurn)} spell this turn")
+        }
+
+        private fun ordinal(n: Int): String = when (n) {
+            1 -> "first"; 2 -> "second"; 3 -> "third"; 4 -> "fourth"; 5 -> "fifth"
+            else -> "${n}th"
+        }
     }
 
     /**

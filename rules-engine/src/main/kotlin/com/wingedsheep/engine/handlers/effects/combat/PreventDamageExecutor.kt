@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.handlers.effects.combat
 
+import com.wingedsheep.engine.state.components.stack.ChosenTarget
+import com.wingedsheep.engine.handlers.CapturedObjectBinding
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.core.suspendForDecision
 import com.wingedsheep.engine.core.DecisionContext
@@ -15,6 +17,9 @@ import com.wingedsheep.engine.handlers.effects.ResolutionFilterBaker
 import com.wingedsheep.engine.mechanics.layers.Layer
 import com.wingedsheep.engine.mechanics.layers.SerializableModification
 import com.wingedsheep.engine.mechanics.layers.addFloatingEffect
+import com.wingedsheep.engine.mechanics.layers.addFloatingEffects
+import com.wingedsheep.engine.mechanics.layers.createFloatingEffect
+import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.chosenSubtype
 import com.wingedsheep.engine.state.components.identity.CardComponent
@@ -60,13 +65,13 @@ class PreventDamageExecutor(
             val baked = ResolutionFilterBaker.bake(sources.filter, context, state)
             val filter = bindChosenValues(state, baked, context)
             if (filter == null) {
-                EffectResult.error(state, "No chosen creature type on source ${context.sourceId} for a prevention shield")
+                EffectResult.error(state, "No chosen creature type or color for a prevention shield from ${context.sourceId}")
             } else {
                 createFloatingEffect(state, effect, filter, context)
             }
         }
         PreventionSourceFilter.AnySource -> createFloatingEffect(state, effect, sourceFilter = null, context)
-        PreventionSourceFilter.ThisSource -> handleThisSource(state, effect, context)
+        is PreventionSourceFilter.Specific -> handleSpecificSource(state, effect, sources.source, context)
         PreventionSourceFilter.TargetingRecipient -> handleTargetingRecipient(state, effect, context)
     }
 
@@ -106,17 +111,22 @@ class PreventDamageExecutor(
     }
 
     /**
-     * "~ deals 2 damage to that player. Prevent X of that damage" (Power Leak): a single-instance
-     * shield on the recipient covering only damage from this effect's own source, capped at
-     * [PreventDamageEffect.amount] when one is given. Only the next-instance, single-recipient,
-     * prevent-only shape has a lowering; anything else fails rather than guess a scope.
+     * A shield on one recipient covering only the one object [source] names, bound to its id now:
+     * - all damage from it for the shield's duration — "prevent all damage that would be dealt to
+     *   this creature by target creature this turn" (Stonewise Fortifier);
+     * - with `nextInstanceOnly`, the next instance only, capped at [PreventDamageEffect.amount] when
+     *   given and spent either way — "~ deals 2 damage to that player. Prevent X of that damage"
+     *   (Power Leak, `source = Self`).
+     * Anything else fails rather than guess a scope. No object (a target that vanished) — no shield.
      */
-    private fun handleThisSource(
+    private fun handleSpecificSource(
         state: GameState,
         effect: PreventDamageEffect,
+        source: EffectTarget,
         context: EffectContext
     ): EffectResult {
-        if (!effect.nextInstanceOnly || effect.direction != PreventionDirection.ToTarget ||
+        val allFromSource = !effect.nextInstanceOnly && effect.amount == null
+        if ((!effect.nextInstanceOnly && !allFromSource) || effect.direction != PreventionDirection.ToTarget ||
             effect.recipientGroup != null || effect.recipientGroupIncludesController ||
             effect.onPrevented != null || effect.gainLifeFromPrevented || effect.gainLifeFromColors.isNotEmpty() ||
             effect.toPlayersOnly || !effect.preventDamage || effect.halvePreventedDamage ||
@@ -124,46 +134,74 @@ class PreventDamageExecutor(
         ) {
             return EffectResult.error(
                 state,
-                "PreventDamageEffect with ThisSource supports only a next-instance shield on one recipient"
+                "PreventDamageEffect with a Specific source supports only an all-damage or next-instance shield on one recipient"
             )
         }
-        val sourceId = context.sourceId
-            ?: return EffectResult.error(state, "PreventDamageEffect with ThisSource has no source")
+        // The source is read as a value, not acted on: a source that has already left (Power
+        // Leak's Aura destroyed in response) still deals its damage through last-known
+        // information, so the shield must still name it.
+        val sourceId = (source as? EffectTarget.SingleEntity)?.let { TargetResolutionUtils.resolveEntity(it, context, state) }
+            ?: context.resolveTarget(source, state)
+            ?: return EffectResult.success(state)
         val targetId = context.resolveTarget(effect.target, state)
             ?: return EffectResult.success(state)
-        val amount = effect.amount?.let { amountEvaluator.evaluate(state, it, context) }
-        if (amount != null && amount <= 0) return EffectResult.success(state)
-
-        val newState = state.addFloatingEffect(
+        val modification = if (allFromSource) {
+            SerializableModification.PreventAllDamageFromSource(damageSourceId = sourceId)
+        } else {
+            val amount = effect.amount?.let { amountEvaluator.evaluate(state, it, context) }
+            if (amount != null && amount <= 0) return EffectResult.success(state)
+            SerializableModification.PreventNextDamageInstanceFromSource(damageSourceId = sourceId, maxAmount = amount)
+        }
+        // Pin the shield to the object (CR 400.7). The ability's own source is the incarnation
+        // the ability came from — the identity its damage carries (DealDamageExecutor), even
+        // after it has left — and anything else is the object as it is now.
+        val sourceRef = (if (source == EffectTarget.Self) context.objectReferences.origin else null)
+            ?: state.objectRef(sourceId)
+        val (effectId, withId) = state.newEntity()
+        val floating = withId.createFloatingEffect(
+            id = effectId,
             layer = Layer.ABILITY,
-            modification = SerializableModification.PreventNextDamageInstanceFromSource(
-                damageSourceId = sourceId,
-                maxAmount = amount
-            ),
+            modification = modification,
             affectedEntities = setOf(targetId),
             duration = effect.duration,
             context = context,
             timestamp = state.timestamp
         )
-        return EffectResult.success(newState)
+        val pinned = floating.copy(
+            referencedObjects = floating.referencedObjects.filter { it.entityId != sourceId } + listOfNotNull(sourceRef)
+        )
+        return EffectResult.success(withId.addFloatingEffects(listOf(pinned)))
     }
 
     /**
      * A [PreventionSourceFilter.Matching] filter outlives the resolution that installs it, so a
-     * predicate reading a choice off the ability's source — "a creature of the chosen type"
-     * (Circle of Solace) — is bound to that choice now, and the shield keeps working after the
-     * source leaves the battlefield. Null when the filter asks for a choice the source never made.
+     * predicate reading a choice is bound to that choice now and the shield keeps working after
+     * the resolving context (and the ability's source) is gone:
+     * - "a creature of the chosen type" (Circle of Solace) reads the type chosen off the source;
+     * - "sources of the color of your choice" (Avacyn, Guardian Angel) reads the color chosen while
+     *   this effect resolves (an enclosing `ChooseColorThen`). Only the color is pinned: whether
+     *   a source has it is read when the damage would be dealt, so a source that turns that
+     *   color later is covered.
+     * Null when the filter asks for a choice that was never made.
      */
     private fun bindChosenValues(
         state: GameState,
         filter: GameObjectFilter,
         context: EffectContext
     ): GameObjectFilter? {
-        if (CardPredicate.HasChosenSubtype !in filter.cardPredicates) return filter
-        val chosenType = context.sourceId?.let { state.getEntity(it) }?.chosenSubtype() ?: return null
+        val predicates = filter.cardPredicates
+        val needsType = CardPredicate.HasChosenSubtype in predicates
+        val needsColor = CardPredicate.HasChosenColor in predicates
+        if (!needsType && !needsColor) return filter
+        val chosenType = if (needsType) context.sourceId?.let { state.getEntity(it) }?.chosenSubtype() ?: return null else null
+        val chosenColor = if (needsColor) context.chosenColor ?: return null else null
         return filter.copy(
-            cardPredicates = filter.cardPredicates.map {
-                if (it == CardPredicate.HasChosenSubtype) CardPredicate.HasSubtype(Subtype(chosenType)) else it
+            cardPredicates = predicates.map {
+                when {
+                    it == CardPredicate.HasChosenSubtype && chosenType != null -> CardPredicate.HasSubtype(Subtype(chosenType))
+                    it == CardPredicate.HasChosenColor && chosenColor != null -> CardPredicate.HasColor(chosenColor)
+                    else -> it
+                }
             }
         )
     }
@@ -312,6 +350,38 @@ class PreventDamageExecutor(
         val modification: SerializableModification
 
         when {
+            // A capped pool shared by a recipient group: "prevent the next X damage that would be
+            // dealt to you and/or permanents you control this turn. If damage is prevented this way,
+            // ~ deals that much damage to any target" (Divine Deflection). The protected player
+            // splits the pool across simultaneous damage as it would be dealt — one player decides
+            // for the whole pool, so the group is meant to be the controller's own permanents.
+            (effect.recipientGroup != null || effect.recipientGroupIncludesController) && effect.amount != null -> {
+                if (sourceFilter != null || !effect.preventDamage || effect.nextInstanceOnly ||
+                    effect.halvePreventedDamage || effect.gainLifeFromColors.isNotEmpty() ||
+                    effect.direction != PreventionDirection.ToTarget
+                ) {
+                    return EffectResult.error(
+                        state,
+                        "A recipient-group amount shield prevents the next N damage from any source; " +
+                            "a source filter, preventDamage = false, nextInstanceOnly, halve, gainLifeFromColors and FromTarget aren't supported"
+                    )
+                }
+                val amount = amountEvaluator.evaluate(state, effect.amount!!, context)
+                if (amount <= 0) return EffectResult.success(state)
+                affectedEntities = emptySet()
+                modification = SerializableModification.PreventNextDamage(
+                    amount,
+                    recipientGroup = effect.recipientGroup,
+                    groupIncludesController = effect.recipientGroupIncludesController,
+                    controllerGainsLife = effect.gainLifeFromPrevented,
+                    combatOnly = effect.scope == PreventionScope.CombatOnly,
+                    onPrevented = effect.onPrevented,
+                    onPreventedTargets = if (effect.onPrevented != null) context.targets else emptyList(),
+                    onPreventedNamedTargets = if (effect.onPrevented != null) context.pipeline.namedTargets else emptyMap(),
+                    onPreventedBound = if (effect.onPrevented == null) emptyList() else frozenBindings(state, context),
+                )
+            }
+
             // Recipient-side prevention: "prevent all damage that would be dealt to creatures you
             // control this turn", and the two shapes that include the player — "to you and creatures
             // you control" (group + flag) and "to you" alone (flag, no group; Scarecrow). No specific
@@ -320,14 +390,15 @@ class PreventDamageExecutor(
             effect.recipientGroup != null || effect.recipientGroupIncludesController -> {
                 // The group shield prevents all covered damage and nothing else; a reaction riding
                 // it must not hide a shape it would silently ignore (Eye for an Eye's "still
-                // deals that damage", a capped amount, a next-instance or halving shield).
-                if (effect.onPrevented != null && (!effect.preventDamage || effect.amount != null ||
+                // deals that damage", a next-instance or halving shield). A capped amount is the
+                // shared pool above.
+                if (effect.onPrevented != null && (!effect.preventDamage ||
                         effect.nextInstanceOnly || effect.halvePreventedDamage || effect.gainLifeFromPrevented)
                 ) {
                     return EffectResult.error(
                         state,
                         "A recipient-side shield with onPrevented prevents all covered damage; " +
-                            "preventDamage = false, amount, nextInstanceOnly, halvePreventedDamage and gainLifeFromPrevented aren't supported"
+                            "preventDamage = false, nextInstanceOnly, halvePreventedDamage and gainLifeFromPrevented aren't supported"
                     )
                 }
                 affectedEntities = emptySet()
@@ -339,7 +410,12 @@ class PreventDamageExecutor(
                     // damage sources.
                     sourceFilter = sourceFilter,
                     // "For each 1 damage prevented this way, …" (Inkshield).
-                    onPrevented = effect.onPrevented
+                    onPrevented = effect.onPrevented,
+                    // "… you may have Channel Harm deal that much damage to target creature": the
+                    // rest names targets chosen as the spell was cast, so they ride the shield.
+                    onPreventedTargets = if (effect.onPrevented != null) context.targets else emptyList(),
+                    onPreventedNamedTargets = if (effect.onPrevented != null) context.pipeline.namedTargets else emptyMap(),
+                    onPreventedBound = if (effect.onPrevented == null) emptyList() else frozenBindings(state, context),
                 )
             }
 
@@ -460,11 +536,27 @@ class PreventDamageExecutor(
                 val effectAmount = effect.amount!!
                 val amount = amountEvaluator.evaluate(state, effectAmount, context)
                 if (amount <= 0) return EffectResult.success(state)
+                // A reaction on the amount shield must not hide a shape it would ignore.
+                if (effect.onPrevented != null && (!effect.preventDamage || effect.nextInstanceOnly ||
+                        effect.halvePreventedDamage || effect.direction != PreventionDirection.ToTarget)
+                ) {
+                    return EffectResult.error(
+                        state,
+                        "An amount shield with onPrevented prevents the next N damage to its target; " +
+                            "preventDamage = false, nextInstanceOnly, halvePreventedDamage and FromTarget aren't supported"
+                    )
+                }
                 affectedEntities = setOf(targetId)
                 modification = SerializableModification.PreventNextDamage(
                     amount,
                     controllerGainsLife = effect.gainLifeFromPrevented,
-                    combatOnly = effect.scope == PreventionScope.CombatOnly
+                    combatOnly = effect.scope == PreventionScope.CombatOnly,
+                    // "If damage is prevented this way, Acolyte's Reward deals that much damage to
+                    // any target": the reaction names targets chosen as the spell was cast.
+                    onPrevented = effect.onPrevented,
+                    onPreventedTargets = if (effect.onPrevented != null) context.targets else emptyList(),
+                    onPreventedNamedTargets = if (effect.onPrevented != null) context.pipeline.namedTargets else emptyMap(),
+                    onPreventedBound = if (effect.onPrevented == null) emptyList() else frozenBindings(state, context),
                 )
             }
 
@@ -485,10 +577,13 @@ class PreventDamageExecutor(
 
         // A reaction only runs where the lowering keeps it; any other shape would drop it silently
         // and the card would read as a plain prevention.
-        if (effect.onPrevented != null && (modification as? SerializableModification.PreventAllDamageToGroup)?.onPrevented == null) {
+        val keepsReaction = (modification as? SerializableModification.PreventAllDamageToGroup)?.onPrevented != null ||
+            (modification as? SerializableModification.PreventNextDamage)?.onPrevented != null
+        if (effect.onPrevented != null && !keepsReaction) {
             return EffectResult.error(
                 state,
-                "PreventDamageEffect.onPrevented needs a Chosen source, FromTarget, or a recipient-side shield (to you / to a group)"
+                "PreventDamageEffect.onPrevented needs a Chosen source, FromTarget, a recipient-side shield (to you / to a group), " +
+                    "or an amount shield on one target"
             )
         }
 
@@ -503,4 +598,10 @@ class PreventDamageExecutor(
 
         return EffectResult.success(newState)
     }
+
+    /** Pins each battlefield target the reaction may name to the object it is now (CR 400.7). */
+    private fun frozenBindings(state: GameState, context: EffectContext): List<CapturedObjectBinding> =
+        (context.targets + context.pipeline.namedTargets.values).mapNotNull { t ->
+            (t as? ChosenTarget.Permanent)?.entityId?.takeIf { it in state.getBattlefield() }
+        }.distinct().map { CapturedObjectBinding(it, state.objectRef(it)) }
 }

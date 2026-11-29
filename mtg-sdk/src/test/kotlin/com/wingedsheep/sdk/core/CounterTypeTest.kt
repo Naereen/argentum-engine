@@ -56,6 +56,11 @@ class CounterTypeTest : DescribeSpec({
             CounterType.PUPA.printed shouldBe "pupa"
             CounterType.ISOLATION.printed shouldBe "isolation"
             CounterType.CRYSTAL.printed shouldBe "crystal"
+            CounterType.MANIFESTATION.printed shouldBe "manifestation"
+            CounterType.BLAZE.printed shouldBe "blaze"
+            CounterType.FILIBUSTER.printed shouldBe "filibuster"
+            CounterType.EYEBALL.printed shouldBe "eyeball"
+            CounterType.DESPAIR.printed shouldBe "despair"
         }
     }
 
@@ -123,7 +128,7 @@ class CounterTypeTest : DescribeSpec({
 
     private companion object {
         /** Kinds named after `object Counters` was retired, so they have no legacy constant. */
-        val NEW_KINDS = setOf(CounterType.INCARNATION, CounterType.FORESHADOW, CounterType.BLOODLINE, CounterType.INVITATION, CounterType.IMPOSTOR, CounterType.DEVOTION,
+        val NEW_KINDS = setOf(CounterType.DESPAIR, CounterType.INCARNATION, CounterType.FORESHADOW, CounterType.BLOODLINE, CounterType.INVITATION, CounterType.IMPOSTOR, CounterType.DEVOTION,
             CounterType.THEFT, CounterType.TRAINING, CounterType.MIRE, CounterType.COLLECTION,
             CounterType.REPRIEVE, CounterType.BOUNTY, CounterType.HIT, CounterType.CORPSE, CounterType.BRICK,
             CounterType.VITALITY, CounterType.VOID, CounterType.HARMONY, CounterType.ENLIGHTENED, CounterType.AGE, CounterType.EXPERIENCE, CounterType.VOW,
@@ -133,7 +138,8 @@ class CounterTypeTest : DescribeSpec({
             CounterType.PUPA, CounterType.PHYLACTERY, CounterType.PEACE,
             CounterType.PROMOTION, CounterType.PREY, CounterType.UNITY,
             CounterType.VELOCITY, CounterType.FEEDING, CounterType.ISOLATION,
-            CounterType.CRYSTAL)
+            CounterType.CRYSTAL, CounterType.MANIFESTATION, CounterType.BLAZE,
+            CounterType.FILIBUSTER, CounterType.EYEBALL)
 
         /** The values of the retired `object Counters` string constants, verbatim. */
         val LEGACY_SPELLINGS: Map<CounterType, String> = mapOf(
@@ -173,7 +179,7 @@ class CounterTypeTest : DescribeSpec({
             CounterType.FELLOWSHIP to "fellowship", CounterType.BORE to "bore", CounterType.POINT to "point",
             CounterType.WISH to "wish", CounterType.REVIVAL to "revival", CounterType.INGENUITY to "ingenuity",
             CounterType.FILM to "film", CounterType.HARNESS to "harness", CounterType.HONE to "hone",
-            CounterType.STORAGE to "storage", CounterType.HUNGER to "hunger", CounterType.SLIME to "slime", CounterType.OIL to "oil",
+            CounterType.STORAGE to "storage", CounterType.HUNGER to "hunger", CounterType.PETRIFICATION to "petrification", CounterType.PRESSURE to "pressure", CounterType.SLIME to "slime", CounterType.OIL to "oil",
             CounterType.JAVELIN to "javelin", CounterType.CREDIT to "credit", CounterType.CUBE to "cube",
             CounterType.TIDE to "tide", CounterType.SKEWER to "skewer", CounterType.ENERGY to "energy",
             CounterType.ICE to "ice", CounterType.PLAN to "plan", CounterType.INVASION to "invasion",

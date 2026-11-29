@@ -270,7 +270,7 @@ class TargetValidator(
             }
 
             if (DynamicTargetCount.objectOf(requirement)?.ownerDistribution != null &&
-                !OwnerTargetDistribution.isSatisfied(state, targetsForReq.map { it.toEntityId() })) {
+                !OwnerTargetDistribution.isSatisfied(state, requirement, targetsForReq.map { it.toEntityId() })) {
                 return "Targets must come from different owner groups"
             }
             val numericProperty = (requirement as? TargetObject)?.sameNumericProperty
@@ -543,7 +543,9 @@ class TargetValidator(
             else -> null
         }
         if (lockableId != null) {
-            UntargetableByRules.zoneLockError(state, lockableId, casterId, predicateEvaluator)?.let { return it }
+            UntargetableByRules.zoneLockError(
+                state, lockableId, casterId, predicateEvaluator, sourceId, targetingSourceType
+            )?.let { return it }
         }
 
         // Check hexproof from a quality — color, non-color, card type (Rule 702.11d)
@@ -562,6 +564,11 @@ class TargetValidator(
         // Check protection from each opponent (Rule 702.16e)
         val protectionFromOpponentError = checkProtectionFromEachOpponent(state, target, casterId)
         if (protectionFromOpponentError != null) return protectionFromOpponentError
+
+        // Protection from a card type your opponents control (Crypsis)
+        if (target is ChosenTarget.Permanent) {
+            OpponentCardTypeProtection.targetingError(state, target.entityId, sourceId, casterId)?.let { return it }
+        }
 
         // Check protection from a subtype or supertype, e.g. "protection from Goblins",
         // "protection from God creatures" (Rule 702.16)

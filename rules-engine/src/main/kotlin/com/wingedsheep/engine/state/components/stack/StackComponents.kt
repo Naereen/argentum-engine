@@ -103,6 +103,14 @@ data class SpellOnStackComponent(
     val additionalCostPayXLifeAmount: Int? = null,  // For pay-X-life additional costs (e.g., Vicious Rivalry); non-null (incl. 0) marks the spell and is coalesced into xValue at resolution
     val castFromZone: Zone? = null,  // Zone the spell was cast from (e.g., HAND for normal casting)
     /**
+     * This spell's position in the turn's cast order, counting every player's spells (1-indexed —
+     * the storm count plus one), stamped as the cast is recorded (CR 601.2i). Null for a copy that
+     * wasn't cast (CR 707.10). A spell can't outlive the turn it was cast in on the stack (a step
+     * ends only once the stack is empty), so the number never goes stale. Read by
+     * `StatePredicate.WasCast(nthSpellThisTurn)` — Second Guess.
+     */
+    val castOrdinalThisTurn: Int? = null,
+    /**
      * Which alternative casting cost paid for this spell (CR 118.9), or null for a normal cast.
      * The individual `was*` flags below drive *rules* behaviour (warp exiles, evoke sacrifices,
      * cleave swaps the effect); this records the player's declared choice as such so the client
@@ -147,6 +155,13 @@ data class SpellOnStackComponent(
      * [ChoiceSlot.CONVOKED_CREATURES]. Empty when convoke paid nothing.
      */
     val convokedCreatures: Map<EntityId, Long> = emptyMap(),
+    /**
+     * The cards exiled from the graveyard to pay this spell's delve (CR 702.66a), each with the
+     * object generation it had in exile, in exile order. Carried onto the resolving permanent's
+     * cast-choices bag under [ChoiceSlot.DELVED_CARDS] — "a creature card with flying was exiled
+     * with this creature's delve ability" (Soulflayer). Empty when delve paid nothing.
+     */
+    val delvedCards: Map<EntityId, Long> = emptyMap(),
     /**
      * Last-known information (CR 113.7a) for each convoker in [convokedCreatures] that has left the
      * battlefield since it convoked this spell, stamped by `ZoneTransitionService` at the moment it
@@ -263,7 +278,8 @@ data class SpellOnStackComponent(
      * each modified creature you controlled as you cast this spell") or, for a 1/0 condition
      * capture, the `Conditions.CapturedAtCast(flag)` facade (Steer Clear's "if you
      * controlled a Mount as you cast this spell") even after the board has changed. Declared on the
-     * card via the `captureAtCast` DSL.
+     * card via the `captureAtCast` DSL. A copy (CR 707.10) wasn't cast, so it keeps only the
+     * captures an announced division's pool reads (`AnnouncedDivision.poolCaptures`).
      */
     val castTimeValues: Map<String, Int> = emptyMap()
 ) : Component

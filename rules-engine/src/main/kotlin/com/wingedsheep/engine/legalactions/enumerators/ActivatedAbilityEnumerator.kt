@@ -10,6 +10,7 @@ import com.wingedsheep.engine.state.LifePaymentPurpose
 import com.wingedsheep.engine.handlers.effects.AnnouncedDivision
 import com.wingedsheep.engine.handlers.effects.combat.eligibleLeavingAmountSources
 import com.wingedsheep.engine.mechanics.cost.SharedCreatureTypeTapCost
+import com.wingedsheep.engine.mechanics.cost.SameNameDiscardCost
 import com.wingedsheep.engine.handlers.TargetingSourceType
 import com.wingedsheep.engine.handlers.costs.CostAtomAmounts
 import com.wingedsheep.engine.mechanics.cost.PlayerCounterPayment
@@ -37,6 +38,7 @@ import com.wingedsheep.sdk.scripting.*
 import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import com.wingedsheep.sdk.scripting.costs.manaCostOrNull
+import com.wingedsheep.engine.mechanics.cost.ExiledCardManaCostPricing
 import com.wingedsheep.sdk.scripting.effects.*
 
 /**
@@ -120,15 +122,16 @@ class ActivatedAbilityEnumerator(
             val emblemOwnAbilities = container.get<EmblemOwnedActivatedAbilityComponent>()?.abilities.orEmpty()
             val allAbilities = grantedAbilities + staticAbilities + emblemAbilities + emblemOwnAbilities
 
-            // If no card definition (e.g., tokens) and no granted abilities, skip
-            if (cardDef == null && allAbilities.isEmpty()) continue
+            // If no card definition (e.g., tokens) and no granted or copiable abilities, skip.
+            // A token's own activated abilities are copiable text on its CardComponent (CR 111.3).
+            if (cardDef == null && allAbilities.isEmpty() && cardComponent.copyActivatedAbilities.isEmpty()) continue
 
             // Get class level for Class enchantments (null for non-Class cards)
             val classLevelComponent = container.get<ClassLevelComponent>()
             val classLevel = classLevelComponent?.currentLevel
 
             // If entity lost all abilities — or is face down — suppress its own non-mana abilities
-            val ownNonManaAbilities = if (cardDef == null || isFaceDown || projected.hasLostAllAbilities(entityId)) emptyList()
+            val ownNonManaAbilities = if (isFaceDown || projected.hasLostAllAbilities(entityId)) emptyList()
             else com.wingedsheep.engine.state.components.identity.ownActivatedAbilities(cardComponent, cardDef, classLevel).filter { !it.isManaAbility && it.activateFromZone == Zone.BATTLEFIELD }
 
             // Generate level-up abilities for Class enchantments
@@ -388,7 +391,9 @@ class ActivatedAbilityEnumerator(
                             if (context.costUtils.findDiscardTargets(state, playerId, atom.filter).size < atom.count) continue
                         }
                         is CostAtom.Discard -> {
-                            val targets = context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                            val targets = SameNameDiscardCost.eligible(
+                                state, atom, context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                            )
                             if (targets.size < atom.count) continue
                             // Random discard is paid automatically at cost time — no player selection.
                             if (!atom.random) {
@@ -518,6 +523,13 @@ class ActivatedAbilityEnumerator(
                         blightCreatures = projected.getBattlefieldControlledBy(playerId)
                             .filter { projected.isCreature(it) && projected.canReceiveCounters(it, CounterType.MINUS_ONE_MINUS_ONE) }
                         if (blightCreatures.isEmpty()) continue
+                    }
+                    is AbilityCost.ExileXFromGraveyard -> {
+                        // A bare exile-X cost whose X can't be 0 needs that many matching cards.
+                        if (ability.minimumXValue > 0 && context.costUtils.exileXCandidateCount(
+                                state, playerId, effectiveCost, entityId
+                            ) < ability.minimumXValue
+                        ) continue
                     }
                     is AbilityCost.DiscardLastDrawnThisTurn -> {
                         // No player choice — engine picks the tracked entity at payment. Gate the
@@ -695,7 +707,9 @@ class ActivatedAbilityEnumerator(
                                         }
                                     }
                                     is CostAtom.Discard -> {
-                                        val targets = context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                                        val targets = SameNameDiscardCost.eligible(
+                                            state, atom, context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                                        )
                                         if (targets.size < atom.count) {
                                             costCanBePaid = false
                                             break
@@ -883,7 +897,16 @@ class ActivatedAbilityEnumerator(
                                     }
                                 }
                                 is AbilityCost.ExileXFromGraveyard -> {
-                                    // ExileXFromGraveyard: validated via maxAffordableX cap below
+                                    // The upper bound is the maxAffordableX cap below. An ability
+                                    // whose X can't be 0 ("Exile one or more creature cards from
+                                    // your graveyard", Corpseweft) also needs that many to exist.
+                                    if (ability.minimumXValue > 0 && context.costUtils.exileXCandidateCount(
+                                            state, playerId, subCost, entityId
+                                        ) < ability.minimumXValue
+                                    ) {
+                                        costCanBePaid = false
+                                        break
+                                    }
                                 }
                                 is AbilityCost.TapXPermanents -> {
                                     // TapXPermanents: validated via maxAffordableX cap below
@@ -927,6 +950,19 @@ class ActivatedAbilityEnumerator(
                                 }
                                 else -> {}
                             }
+                        }
+                        // "Exile a card … and pay its mana cost" (Back from the Brink): the card
+                        // picked sets the price, so the picker offers only the cards whose cost is
+                        // affordable, and with none the activation is unaffordable.
+                        if (costCanBePaid && exileTargets != null &&
+                            ExiledCardManaCostPricing.pricesByExiledCard(compositeCost)
+                        ) {
+                            exileTargets = ExiledCardManaCostPricing.affordable(
+                                state, playerId, compositeCost, exileTargets, context.manaSolver,
+                                excludeSources = excludeFromMana, spellContext = abilityContext,
+                                precomputedSources = context.availableManaSources,
+                            )
+                            if (exileTargets.size < (exileCost?.count ?: 1)) costCanBePaid = false
                         }
                         if (!costCanBePaid) costAffordable = false
                     }
@@ -1031,6 +1067,13 @@ class ActivatedAbilityEnumerator(
                     tapBatchMaxActivations,
                     removeCountersAtom
                 ).withFixedCounterRemovalTotal(removeCountersAtom)
+                    ?.let { SameNameDiscardCost.withNameGroups(state, it) }
+
+                // "Exile an instant or sorcery spell you control" (Nivmagus Elemental) is only
+                // payable while our own spell waits on the stack — exactly the window auto-pass
+                // skips. Hold priority when the spell on top can pay it, as a copy-spell ability does.
+                val holdForOwnSpellCost = exileCost?.zone == Zone.STACK &&
+                    state.stack.lastOrNull()?.let { it in exileTargets.orEmpty() } == true
 
                 // Forage offers a choice of sub-costs (exile three cards / sacrifice a Food).
                 // [costInfo] holds the primary mode; when both modes are available the emitted
@@ -1294,7 +1337,7 @@ class ActivatedAbilityEnumerator(
                             hasTapForGeneric = ability.hasWaterbend,
                             tapForGenericPermanents = abilityWaterbendPermanents,
                             tapForGenericLabel = TapForGeneric.WATERBEND.label.takeIf { ability.hasWaterbend },
-                            holdPriority = holdPriorityForTopOfStack,
+                            holdPriority = holdPriorityForTopOfStack || holdForOwnSpellCost,
                             requiresDamageDistribution = division != null,
                             totalDamageToDistribute = division?.let {
                                 context.castPermissionUtils.divisionTotalAtActivation(state, it, ability, entityId, playerId)
@@ -1311,6 +1354,7 @@ class ActivatedAbilityEnumerator(
                         description = displayDescription,
                         action = ActivateAbility(playerId, entityId, ability.id),
                         additionalCostInfo = costInfo,
+                        holdPriority = holdForOwnSpellCost,
                         hasXCost = abilityHasXCost,
                         maxAffordableX = abilityMaxAffordableX,
                         minX = abilityMinX,
@@ -1373,7 +1417,8 @@ class ActivatedAbilityEnumerator(
 
             // By definition id, not name — see enumerateOwnPermanents. An opponent's renamed copy
             // of a "any player may activate" permanent must still offer its ability.
-            val cardDef = context.cardRegistry.getCard(cardComponent.cardDefinitionId) ?: continue
+            // Null for an inline token, whose own abilities are its CardComponent's copiable text.
+            val cardDef = context.cardRegistry.getCard(cardComponent.cardDefinitionId)
             val anyPlayerAbilities = com.wingedsheep.engine.state.components.identity.ownActivatedAbilities(cardComponent, cardDef, classLevel = null).filter { ability ->
                 !ability.isManaAbility && ability.activateFromZone == Zone.BATTLEFIELD &&
                     LegalityKernel.anyPlayerMay(ability)
@@ -1414,7 +1459,9 @@ class ActivatedAbilityEnumerator(
                     is AbilityCost.Atom -> {
                         when (val atom = effectiveCost.atom) {
                             is CostAtom.Discard -> {
-                                val targets = context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                                val targets = SameNameDiscardCost.eligible(
+                                    state, atom, context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                                )
                                 if (targets.size < atom.count) continue
                                 if (!atom.random) {
                                     discardCost = atom
@@ -1437,7 +1484,7 @@ class ActivatedAbilityEnumerator(
                 val costInfo = buildAdditionalCostInfo(
                     ability, null, null, false, null, null, null, null, emptyList(),
                     discardCost = discardCost, discardTargets = discardTargets
-                )
+                )?.let { SameNameDiscardCost.withNameGroups(state, it) }
 
                 // Check activation restrictions
                 if (!context.legality.activationRestrictionsMet(state, playerId, entityId, ability)) continue
@@ -1619,6 +1666,7 @@ class ActivatedAbilityEnumerator(
                 costType = "DiscardCard",
                 validDiscardTargets = discardTargets,
                 discardCount = discardCost.count,
+                discardSameName = discardCost.sameName,
                 counterRemovalCreatures = counterRemovalCreatures
             )
         }
@@ -1656,7 +1704,8 @@ class ActivatedAbilityEnumerator(
             // SelectCardsDecision when candidate count > required count.
             return AdditionalCostData(
                 description = exileCost.description.replaceFirstChar { it.uppercase() },
-                costType = "ExileFromGraveyard",
+                // A spell exiled off the stack is clicked there, not picked from a graveyard pile.
+                costType = if (exileCost.zone == Zone.STACK) "ExileFromStack" else "ExileFromGraveyard",
                 validExileTargets = exileTargets,
                 exileMinCount = exileCost.count,
                 exileMaxCount = exileCost.count,
