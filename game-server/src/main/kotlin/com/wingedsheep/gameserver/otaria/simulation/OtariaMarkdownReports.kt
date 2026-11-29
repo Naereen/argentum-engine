@@ -119,6 +119,20 @@ internal object OtariaMarkdownReports {
                 "${value.life ?: "N/A"} | ${tokens(value)} | ${position(value)} | ${value.active} |")
         }
         if (log.finalPlayers.isEmpty()) appendLine("\nNo initialized player state is available.")
+        if (log.deckOutLosses.isNotEmpty()) {
+            appendLine()
+            appendLine("## Deck-out reserve losses")
+            appendLine()
+            appendLine("| Seat | Player | Controller | Campaign profile | Turn | Reserve |")
+            appendLine("|------|--------|------------|------------------|------|---------|")
+            log.deckOutLosses.forEach { loss ->
+                appendLine(
+                    "| ${loss.seatIndex} | ${text(loss.playerId.value)} | ${loss.controllerType.name} | " +
+                        "${loss.campaignProfile?.name?.let(::text) ?: "N/A"} | ${loss.turnNumber} | " +
+                        "${loss.reserveCount} cards |",
+                )
+            }
+        }
         if (log.deaths.isNotEmpty()) {
             appendLine()
             appendLine("## Death reasons")
@@ -212,6 +226,29 @@ internal object OtariaMarkdownReports {
         appendLine("|-------------|--------:|")
         summary.matchCountsByProfileComposition.forEach { (composition, matches) ->
             appendLine("| ${text(composition)} | $matches |")
+        }
+        appendLine()
+        appendLine("## Deck-Out Reserve Telemetry")
+        appendLine()
+        appendLine("- Total deck-out losses: ${summary.deckOutStatistics.count}")
+        appendLine("- Average reserve remaining: ${summary.deckOutStatistics.averageReserveCount?.let { number(it) } ?: "N/A"} cards")
+        appendLine("- Minimum reserve remaining: ${summary.deckOutStatistics.minReserveCount ?: "N/A"}")
+        appendLine("- Maximum reserve remaining: ${summary.deckOutStatistics.maxReserveCount ?: "N/A"}")
+        appendLine("- Deck-outs with zero reserve: ${summary.deckOutStatistics.zeroReserveCount}")
+        appendLine("- Deck-outs with reserve available: ${summary.deckOutStatistics.nonZeroReserveCount}")
+        appendLine()
+        if (summary.deckOutLosses.isEmpty()) {
+            appendLine("No deck-out losses were recorded in this batch.")
+        } else {
+            appendLine("| Match | Seat | Controller | Campaign profile | Turn | Reserve |")
+            appendLine("|-------|------|------------|------------------|------|---------|")
+            summary.deckOutLosses.forEach { loss ->
+                appendLine(
+                    "| ${text(loss.matchId)} | ${loss.seatIndex} | ${loss.controllerType.name} | " +
+                        "${loss.campaignProfile?.name?.let(::text) ?: "N/A"} | ${loss.turnNumber} | " +
+                        "${loss.reserveCount} cards |",
+                )
+            }
         }
         appendLine()
         counts("End reasons", summary.outcomesByReason)

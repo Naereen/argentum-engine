@@ -76,6 +76,31 @@ class OtariaReportsTest : FunSpec({
         shouldThrow<IllegalArgumentException> { OtariaDescriptiveStatistics.of(listOf(Double.POSITIVE_INFINITY)) }
     }
 
+    test("deck-out reserve telemetry aggregates exact and empty cases") {
+        val empty = OtariaBatchStatistics("empty-deck-out", "empty.jsonl").summarize()
+        empty.deckOutStatistics.count shouldBe 0
+        empty.deckOutStatistics.averageReserveCount shouldBe null
+
+        val statistics = OtariaBatchStatistics("deck-out", "deck-out.jsonl")
+        val one = OtariaDeckOutLoss("match-1", bot, 1, OtariaSeatControllerType.AI,
+            OtariaCampaignProfile.DEFENSIVE, 7, 2)
+        val two = OtariaDeckOutLoss("match-2", EntityId("bot-2"), 2, OtariaSeatControllerType.AI,
+            OtariaCampaignProfile.AGGRESSIVE, 9, 0)
+        statistics.add(log(id = "match-1").copy(deckOutLosses = listOf(one)))
+        statistics.add(log(id = "match-2").copy(deckOutLosses = listOf(two)))
+        val summary = statistics.summarize()
+        summary.deckOutStatistics.count shouldBe 2
+        summary.deckOutStatistics.averageReserveCount shouldBe 1.0
+        summary.deckOutStatistics.minReserveCount shouldBe 0
+        summary.deckOutStatistics.maxReserveCount shouldBe 2
+        summary.deckOutStatistics.zeroReserveCount shouldBe 1
+        summary.deckOutStatistics.nonZeroReserveCount shouldBe 1
+        summary.deckOutLosses.map { it.reserveCount } shouldBe listOf(2, 0)
+        val markdown = OtariaMarkdownReports.summary(summary, "deck-out-matches")
+        markdown.contains("Deck-Out Reserve Telemetry") shouldBe true
+        markdown.contains("2 cards") shouldBe true
+    }
+
     test("empty statistics use null rather than NaN and survive JSON serialization") {
         val stats = OtariaDescriptiveStatistics.of(emptyList())
         stats.count shouldBe 0

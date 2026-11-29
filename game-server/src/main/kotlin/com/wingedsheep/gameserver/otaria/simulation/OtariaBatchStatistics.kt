@@ -26,6 +26,7 @@ data class OtariaDescriptiveStatistics(
                 mean += delta / (index + 1)
                 squaredDeviations += delta * (value - mean)
             }
+
             val middle = sorted.size / 2
             val median = if (sorted.size % 2 == 0) sorted[middle - 1] / 2 + sorted[middle] / 2 else sorted[middle]
             val variance = (squaredDeviations / values.size).coerceAtLeast(0.0)
@@ -35,6 +36,29 @@ data class OtariaDescriptiveStatistics(
         }
     }
 }
+
+@Serializable
+data class OtariaDeckOutLossSummary(
+    val matchId: String,
+    val playerId: String,
+    val seatIndex: Int,
+    val controllerType: OtariaSeatControllerType,
+    val campaignProfile: OtariaCampaignProfile?,
+    val turnNumber: Int,
+    val reserveCount: Int,
+)
+
+@Serializable
+data class OtariaDeckOutStatistics(
+    val count: Int,
+    val averageReserveCount: Double?,
+    val minReserveCount: Int?,
+    val maxReserveCount: Int?,
+    val zeroReserveCount: Int,
+    val nonZeroReserveCount: Int,
+    val lossesByProfile: Map<String, Int>,
+    val lossesByController: Map<String, Int>,
+)
 
 @Serializable
 data class OtariaStatisticalCohort(
@@ -66,6 +90,9 @@ data class OtariaBatchSummary(
     val winsByProfile: Map<String, Int> = emptyMap(),
     val appearancesByProfile: Map<String, Int> = emptyMap(),
     val matchCountsByProfileComposition: Map<String, Int> = emptyMap(),
+    val deckOutStatistics: OtariaDeckOutStatistics =
+        OtariaDeckOutStatistics(0, null, null, null, 0, 0, emptyMap(), emptyMap()),
+    val deckOutLosses: List<OtariaDeckOutLossSummary> = emptyList(),
     val allMatches: OtariaStatisticalCohort,
     val victoriousMatches: OtariaStatisticalCohort,
     val startedAt: String? = null,
@@ -110,6 +137,9 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     private val winsByProfile = sortedMapOf<String, Int>()
     private val appearancesByProfile = sortedMapOf<String, Int>()
     private val compositions = sortedMapOf<String, Int>()
+    private val deckOutLosses = mutableListOf<OtariaDeckOutLossSummary>()
+    private val deckOutLossesByProfile = sortedMapOf<String, Int>()
+    private val deckOutLossesByController = sortedMapOf<String, Int>()
     private var draws = 0
     private var otherCompleted = 0
 
@@ -180,6 +210,20 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
         log.deaths.forEach { death ->
             deaths[death.category.name] = (deaths[death.category.name] ?: 0) + 1
         }
+        log.deckOutLosses.forEach { loss ->
+            val profile = loss.campaignProfile?.name ?: "UNKNOWN"
+            val controller = loss.controllerType.name
+            deckOutLossesByProfile[profile] =
+                (deckOutLossesByProfile[profile] ?: 0) + 1
+            deckOutLossesByController[controller] =
+                (deckOutLossesByController[controller] ?: 0) + 1
+            deckOutLosses.add(
+                OtariaDeckOutLossSummary(
+                    loss.matchId, loss.playerId.value, loss.seatIndex, loss.controllerType,
+                    loss.campaignProfile, loss.turnNumber, loss.reserveCount,
+                ),
+            )
+        }
     }
 
     fun summarize(
@@ -189,6 +233,18 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     ): OtariaBatchSummary {
         val matches = all.turns.size
         val victories = victorious.turns.size
+        val reserveCounts = deckOutLosses.map { it.reserveCount }
+        val deckOutStatistics = OtariaDeckOutStatistics(
+            count = reserveCounts.size,
+            averageReserveCount = if (reserveCounts.isEmpty()) null
+                else reserveCounts.average(),
+            minReserveCount = reserveCounts.minOrNull(),
+            maxReserveCount = reserveCounts.maxOrNull(),
+            zeroReserveCount = reserveCounts.count { it == 0 },
+            nonZeroReserveCount = reserveCounts.count { it != 0 },
+            lossesByProfile = deckOutLossesByProfile.toMap(),
+            lossesByController = deckOutLossesByController.toMap(),
+        )
         return OtariaBatchSummary(
             batchId = batchId, jsonlFile = jsonlFile, matches = matches,
             completedMatches = statuses["COMPLETED"] ?: 0, botVictories = victories,
@@ -201,6 +257,8 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             winsByProfile = winsByProfile.toMap(),
             appearancesByProfile = appearancesByProfile.toMap(),
             matchCountsByProfileComposition = compositions.toMap(),
+            deckOutStatistics = deckOutStatistics,
+            deckOutLosses = deckOutLosses.toList(),
             allMatches = all.summarize(), victoriousMatches = victorious.summarize(),
             startedAt = startedAt, finishedAt = finishedAt, durationSeconds = durationSeconds,
         )

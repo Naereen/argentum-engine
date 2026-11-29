@@ -110,7 +110,7 @@ class OtariaBatchRunner(
         matchId: String,
         label: String = matchId,
     ): OtariaMatchLog {
-        val telemetry = OtariaTelemetry()
+        val telemetry = OtariaTelemetry(matchId)
         var state: GameState? = null
         var attempted: GameAction? = null
         var initialSeats = emptyList<OtariaInitialSeat>()
@@ -191,6 +191,7 @@ class OtariaBatchRunner(
                     campaignProfiles.getValue(id),
                 )
             }
+            telemetry.recordSeats(initialSeats)
             val bots = mutableMapOf<Pair<EntityId, EntityId>, AIPlayer>()
             fun bot(current: GameState, seat: EntityId): AIPlayer {
                 val manager = current.actorFor(seat)
@@ -314,6 +315,7 @@ class OtariaBatchRunner(
             ),
             failure = failure,
             deaths = telemetry.recordedDeaths(),
+            deckOutLosses = telemetry.recordedDeckOutLosses(),
         )
     }
 

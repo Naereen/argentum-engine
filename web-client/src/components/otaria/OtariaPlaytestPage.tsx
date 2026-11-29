@@ -88,6 +88,25 @@ interface OtariaSimulationBatch {
     winsByProfile: Record<string, number>
     appearancesByProfile: Record<string, number>
     matchCountsByProfileComposition: Record<string, number>
+    deckOutStatistics: {
+      count: number
+      averageReserveCount: number | null
+      minReserveCount: number | null
+      maxReserveCount: number | null
+      zeroReserveCount: number
+      nonZeroReserveCount: number
+      lossesByProfile: Record<string, number>
+      lossesByController: Record<string, number>
+    }
+    deckOutLosses: Array<{
+      matchId: string
+      playerId: string
+      seatIndex: number
+      controllerType: 'AI' | 'HUMAN'
+      campaignProfile: CampaignProfile | null
+      turnNumber: number
+      reserveCount: number
+    }>
   } | null
 }
 
@@ -129,6 +148,15 @@ interface OtariaSimulationMatch {
     reason: string
   }
   failure: { type: string; message: string; turnNumber: number | null } | null
+  deckOutLosses?: Array<{
+    matchId: string
+    playerId: string
+    seatIndex: number
+    controllerType: 'AI' | 'HUMAN'
+    campaignProfile: CampaignProfile | null
+    turnNumber: number
+    reserveCount: number
+  }>
 }
 
 const COLOR_NAMES: Record<StartingColor, string> = {
@@ -413,6 +441,13 @@ export function OtariaSimulationResults() {
         <div><strong>{batch.summary.failedMatches}</strong><span>{t('otaria.failedMatches')}</span></div>
         <div><strong>{Math.round(batch.summary.botVictoryRate * 100)}%</strong><span>{t('otaria.victoryRate')}</span></div>
       </div>}
+      {batch?.summary?.deckOutStatistics && <div className={styles.simulationStats}>
+        <div><strong>{batch.summary.deckOutStatistics.count}</strong><span>{t('otaria.deckOutLosses')}</span></div>
+        <div><strong>{batch.summary.deckOutStatistics.averageReserveCount?.toFixed(1) ?? 'N/A'}</strong><span>{t('otaria.averageReserveAtDeckOut')}</span></div>
+        <div><strong>{batch.summary.deckOutStatistics.zeroReserveCount}</strong><span>{t('otaria.zeroReserveDeckOuts')}</span></div>
+        <div><strong>{batch.summary.deckOutStatistics.nonZeroReserveCount}</strong><span>{t('otaria.reserveAvailableDeckOuts')}</span></div>
+        <div><strong>{batch.summary.deckOutStatistics.minReserveCount ?? 'N/A'}–{batch.summary.deckOutStatistics.maxReserveCount ?? 'N/A'}</strong><span>{t('otaria.reserveDeckOutRange')}</span></div>
+      </div>}
       {batch && <div className={styles.batchTiming}>
         <span><strong>{t('otaria.startedAt')}</strong> {formatSimulationTime(batch.startedAt)}</span>
         <span><strong>{t('otaria.finishedAt')}</strong> {formatSimulationTime(batch.finishedAt)}</span>
@@ -599,6 +634,14 @@ export function MatchTimeline({ match }: { match: OtariaSimulationMatch }) {
           {seat.campaignProfile ?? t('otaria.profileUnknown')}
         </span>)}
       </div>
+        {(match.deckOutLosses?.length ?? 0) > 0 && <div className={styles.deckOutList}>
+          <h4>{t('otaria.deckOutReserveLosses')}</h4>
+          {(match.deckOutLosses ?? []).map((loss) => <p key={`${loss.playerId}-${loss.turnNumber}`}>
+            <strong>{loss.playerId}</strong> · Seat {loss.seatIndex} · {loss.controllerType}
+            {loss.campaignProfile ? ` · ${loss.campaignProfile}` : ''}
+            {' '}· Turn {loss.turnNumber} · {t('otaria.reserveCards', { count: loss.reserveCount })}
+          </p>)}
+        </div>}
       {match.failure && <p className={styles.failure}><strong>{match.failure.type}</strong>: {match.failure.message}</p>}
       <div className={styles.turnToolbar}>
         <button type="button" className={styles.filterButton} aria-pressed={decisionsOnly}

@@ -70,6 +70,7 @@ data class OtariaInitialSeat(
     val ai: OtariaSimulationAi,
     val resolvedProfileId: String,
     val campaignProfile: OtariaCampaignProfile = OtariaCampaignProfile.EXPLORATORY,
+    val controllerType: OtariaSeatControllerType = OtariaSeatControllerType.AI,
 )
 
 @Serializable
@@ -124,6 +125,23 @@ data class OtariaDeathReason(
 )
 
 @Serializable
+enum class OtariaSeatControllerType {
+    AI,
+    HUMAN,
+}
+
+@Serializable
+data class OtariaDeckOutLoss(
+    val matchId: String,
+    val playerId: EntityId,
+    val seatIndex: Int,
+    val controllerType: OtariaSeatControllerType,
+    val campaignProfile: OtariaCampaignProfile?,
+    val turnNumber: Int,
+    val reserveCount: Int,
+)
+
+@Serializable
 data class OtariaSimulationFailure(
     val type: String,
     val message: String,
@@ -139,7 +157,7 @@ data class OtariaSimulationFailure(
 
 @Serializable
 data class OtariaMatchLog(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val metadata: OtariaSimulationMetadata,
     val requestedSetup: OtariaSimulationConfig,
     val turns: List<OtariaTurnTelemetry>,
@@ -147,6 +165,7 @@ data class OtariaMatchLog(
     val outcome: OtariaSimulationOutcome,
     val failure: OtariaSimulationFailure? = null,
     val deaths: List<OtariaDeathReason> = emptyList(),
+    val deckOutLosses: List<OtariaDeckOutLoss> = emptyList(),
 )
 
 internal fun snapshots(state: GameState): Map<EntityId, OtariaResourceSnapshot> =
@@ -162,18 +181,29 @@ internal fun snapshots(state: GameState): Map<EntityId, OtariaResourceSnapshot> 
         )
     }
 
-internal class OtariaTelemetry {
+internal class OtariaTelemetry(private val matchId: String = "unknown") {
     private val turns = linkedMapOf<Pair<Int, EntityId>, MutableList<OtariaActionTelemetry>>()
     private val choices = mutableMapOf<Pair<Int, EntityId>, MutableList<OtariaChosenAction>>()
     private val deaths = mutableListOf<OtariaDeathReason>()
+    private val deckOutLosses = mutableListOf<OtariaDeckOutLoss>()
     private val campaignProfiles = mutableMapOf<EntityId, OtariaCampaignProfile>()
+    private val seatIndexes = mutableMapOf<EntityId, Int>()
+    private val controllerTypes = mutableMapOf<EntityId, OtariaSeatControllerType>()
     var end: GameEndedEvent? = null
         private set
     var actionCount: Int = 0
         private set
 
+    fun recordSeats(seats: List<OtariaInitialSeat>) {
+        seats.forEachIndexed { index, seat ->
+            seatIndexes[seat.playerId] = index + 1
+            controllerTypes[seat.playerId] = seat.controllerType
+        }
+    }
+
     fun record(before: GameState, result: ExecutionResult, action: GameAction) {
         before.otaria?.campaignProfiles?.let { campaignProfiles.putAll(it) }
+        result.state.otaria?.campaignProfiles?.let { campaignProfiles.putAll(it) }
         val active = requireNotNull(before.activePlayerId) { "Otaria has no active player" }
         val key = before.turnNumber to active
         val old = snapshots(before)
@@ -191,6 +221,23 @@ internal class OtariaTelemetry {
         result.events.filterIsInstance<PlayerLostEvent>()
             .filter { it.reason == GameEndReason.LIFE_ZERO }
             .forEach { lost -> deaths.add(deathReason(before, result.state, result.events, lost.playerId)) }
+        result.events.filterIsInstance<PlayerLostEvent>()
+            .filter { it.reason == GameEndReason.DECK_EMPTY }
+            .forEach { lost ->
+                deckOutLosses.add(
+                    OtariaDeckOutLoss(
+                        matchId = matchId,
+                        playerId = lost.playerId,
+                        seatIndex = seatIndexes[lost.playerId]
+                            ?: campaignProfiles.keys.indexOf(lost.playerId).takeIf { it >= 0 }?.plus(1)
+                            ?: 0,
+                        controllerType = controllerTypes[lost.playerId] ?: OtariaSeatControllerType.AI,
+                        campaignProfile = campaignProfiles[lost.playerId],
+                        turnNumber = result.state.turnNumber,
+                        reserveCount = result.state.otaria?.players?.get(lost.playerId)?.reserve?.size ?: 0,
+                    ),
+                )
+            }
         result.events.filterIsInstance<GameEndedEvent>().lastOrNull()?.let { end = it }
         actionCount++
         turns.getOrPut(key) { mutableListOf() }.add(
@@ -212,6 +259,7 @@ internal class OtariaTelemetry {
     }
 
     fun recordedDeaths(): List<OtariaDeathReason> = deaths.toList()
+    fun recordedDeckOutLosses(): List<OtariaDeckOutLoss> = deckOutLosses.toList()
 }
 
 internal fun deathReason(

@@ -84,6 +84,10 @@ describe('Otaria playtest launch panel', () => {
       }],
       outcome: { status: 'COMPLETED', winnerId: 'otaria-ai-1', totalTurns: 1, totalActions: 1, reason: 'LIFE_ZERO' },
       failure: null,
+      deckOutLosses: [{
+        matchId: 'match-7', playerId: 'otaria-ai-2', seatIndex: 2,
+        controllerType: 'AI' as const, campaignProfile: 'DEFENSIVE' as const, turnNumber: 1, reserveCount: 3,
+      }],
     }
     const html = renderToStaticMarkup(<I18nextProvider i18n={i18n}><MemoryRouter><MatchTimeline match={match} /></MemoryRouter></I18nextProvider>)
     expect(html).toContain('Turn')
@@ -91,6 +95,9 @@ describe('Otaria playtest launch panel', () => {
     expect(html).toContain('Otaria Move Action')
     expect(html).toContain('EXPLORATION')
     expect(html).toContain('Library Size')
+    expect(html).toContain('Deck-out reserve losses')
+    expect(html).toContain('otaria-ai-2')
+    expect(html).toContain('3 reserve cards')
   })
 
   it('offers every supported AI table size, server decks and explicit limitations', () => {

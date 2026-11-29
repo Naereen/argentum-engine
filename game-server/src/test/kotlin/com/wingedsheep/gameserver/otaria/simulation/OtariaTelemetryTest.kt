@@ -137,4 +137,40 @@ class OtariaTelemetryTest : FunSpec({
         death.damageSourceId shouldBe source
         death.encounterCardName shouldBe boss.name
     }
+
+    test("deck-out loss captures reserve count seat profile and turn") {
+        val reserveCard = EntityId("reserve-card")
+        val player = mode.players.getValue(seat).copy(reserve = listOf(reserveCard, card))
+        val after = before.copy(
+            turnNumber = 12,
+            otaria = mode.copy(
+                players = mapOf(seat to player),
+                campaignProfiles = mapOf(seat to OtariaCampaignProfile.DEFENSIVE),
+            ),
+        )
+        val telemetry = OtariaTelemetry("match-deck-out")
+        telemetry.recordSeats(listOf(
+            OtariaInitialSeat(
+                seat, null, emptyList(), emptyList(), "JUMPSTART", "DECK",
+                OtariaLocation.CABAL_CITY, OtariaPosition(1, 1),
+                OtariaSimulationAi("current"), "current",
+                OtariaCampaignProfile.DEFENSIVE,
+                OtariaSeatControllerType.AI,
+            ),
+        ))
+        telemetry.record(
+            before,
+            ExecutionResult.success(after, listOf(PlayerLostEvent(seat, GameEndReason.DECK_EMPTY))),
+            PassPriority(seat),
+        )
+
+        val loss = telemetry.recordedDeckOutLosses().single()
+        loss.matchId shouldBe "match-deck-out"
+        loss.playerId shouldBe seat
+        loss.seatIndex shouldBe 1
+        loss.controllerType shouldBe OtariaSeatControllerType.AI
+        loss.campaignProfile shouldBe OtariaCampaignProfile.DEFENSIVE
+        loss.turnNumber shouldBe 12
+        loss.reserveCount shouldBe 2
+    }
 })
