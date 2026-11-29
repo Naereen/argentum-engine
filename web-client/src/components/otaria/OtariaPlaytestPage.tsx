@@ -88,6 +88,7 @@ interface OtariaSimulationBatch {
     winsByProfile: Record<string, number>
     appearancesByProfile: Record<string, number>
     matchCountsByProfileComposition: Record<string, number>
+    victoriesByReason: Record<string, number>
     deckOutStatistics: {
       count: number
       averageReserveCount: number | null
@@ -126,6 +127,7 @@ interface OtariaSimulationMatch {
   turns: Array<{
     turnNumber: number
     activePlayerId: string
+    campaignProfiles?: Record<string, CampaignProfile>
     chosenActions: Array<{ playerId: string; action: unknown }>
     steps: Array<{
       sequence: number
@@ -252,6 +254,18 @@ function formatSimulationDuration(seconds: number | null): string {
   return `${remainingSeconds}s`
 }
 
+function seatCampaignProfile(
+  match: OtariaSimulationMatch,
+  seat: OtariaSimulationMatch['metadata']['seats'][number],
+): CampaignProfile | null {
+  if (seat.campaignProfile) return seat.campaignProfile
+  for (const turn of match.turns) {
+    const profile = turn.campaignProfiles?.[seat.playerId]
+    if (profile) return profile
+  }
+  return null
+}
+
 function exportChart(
   container: HTMLDivElement | null,
   filename: string,
@@ -375,6 +389,7 @@ export function OtariaSimulationResults() {
   const resourcesChartRef = useRef<HTMLDivElement>(null)
   const actionsChartRef = useRef<HTMLDivElement>(null)
   const profilesChartRef = useRef<HTMLDivElement>(null)
+  const victoriesChartRef = useRef<HTMLDivElement>(null)
   const turnHistogram = useMemo(() => {
     if (matches.length === 0) return []
     const size = 10
@@ -405,10 +420,17 @@ export function OtariaSimulationResults() {
       }
     })
   }, [batch])
+  const victoryReasonData = useMemo(() => Object.entries(batch?.summary?.victoriesByReason ?? {})
+    .map(([name, count]) => ({
+      name: name.replaceAll('_', ' ').toLowerCase(),
+      count,
+    }))
+    .sort((left, right) => right.count - left.count), [batch])
   const actionData = useMemo(() => Object.entries(batch?.summary?.actionsByType ?? {})
     .map(([name, count]) => ({ name: name.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase()), count }))
     .sort((left, right) => right.count - left.count)
     .slice(0, 12), [batch])
+  const actionChartHeight = Math.max(220, actionData.length * 42)
   const resourceChanges = useMemo(() => matches.map((match, index) => ({
     match: index + 1,
     changes: match.totalResourceChanges ?? 0,
@@ -477,6 +499,30 @@ export function OtariaSimulationResults() {
         </article>
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
+            <h3>{t('otaria.victoryReasons')}</h3>
+            <button type="button" onClick={() => exportChart(
+              victoriesChartRef.current, 'otaria-victory-reasons.png',
+              t('otaria.victoryReasons'), exportContext,
+            )}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div className={styles.chart} ref={victoriesChartRef}>
+            {victoryReasonData.length > 0 ? <ResponsiveContainer width="100%" height={220}>
+              <PieChart>
+                <Pie data={victoryReasonData} dataKey="count" nameKey="name" cx="50%" cy="50%" outerRadius={78} label>
+                  {victoryReasonData.map((entry, index) =>
+                    <Cell key={entry.name} fill={chartColors[index % chartColors.length] ?? '#e3bd78'} />,
+                  )}
+                </Pie>
+                <Tooltip />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noVictoryReasons')}</p>}
+          </div>
+        </article>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
             <h3>{t('otaria.deathReasons')}</h3>
             <button type="button" onClick={() => exportChart(
               deathsChartRef.current, 'otaria-deaths.png', t('otaria.deathReasons'), exportContext,
@@ -529,12 +575,12 @@ export function OtariaSimulationResults() {
               {t('otaria.exportPng')}
             </button>
           </div>
-          <div className={styles.chart} ref={actionsChartRef}>
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={actionData} layout="vertical" margin={{ top: 8, right: 18, bottom: 8, left: 70 }}>
+          <div className={styles.chart} ref={actionsChartRef} style={{ height: actionChartHeight }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={actionData} layout="vertical" margin={{ top: 8, right: 18, bottom: 8, left: 10 }}>
                 <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
                 <XAxis type="number" allowDecimals={false} stroke="#bbc3d2" />
-                <YAxis type="category" dataKey="name" width={120} stroke="#bbc3d2" />
+                <YAxis type="category" dataKey="name" width={180} tick={{ fill: '#bbc3d2', fontSize: 13 }} stroke="#303646" />
                 <Tooltip />
                 <Bar dataKey="count" name={t('otaria.actions')} fill="#199e70" />
               </BarChart>
@@ -590,7 +636,10 @@ export function OtariaSimulationResults() {
               onClick={() => void openMatch(match.matchId)}
             >
               <span className={`${styles.statusDot} ${styles[match.status.toLowerCase()]}`} aria-hidden />
-              <span><strong>{match.matchId.split('-').slice(-1)[0]}</strong><small>{match.totalTurns} {t('otaria.turns')} · {match.totalActions} {t('otaria.actions')}</small></span>
+              <span>
+                <strong>{match.matchId.split('-').slice(-1)[0]}</strong>
+                <small>{match.totalTurns} {t('otaria.turns')} · {match.totalActions} {t('otaria.actions')} · {match.reason.replaceAll('_', ' ')}</small>
+              </span>
               <span className={styles.matchStatus}>{match.status}</span>
             </button>)}
           </div>
@@ -631,7 +680,7 @@ export function MatchTimeline({ match }: { match: OtariaSimulationMatch }) {
         <span><strong>{t('otaria.reason')}</strong> {match.outcome.reason}</span>
         {match.metadata.seats.map((seat, index) => <span key={seat.playerId}>
           <strong>{t('otaria.seatProfile', { seat: index + 1 })}</strong>{' '}
-          {seat.campaignProfile ?? t('otaria.profileUnknown')}
+          {seatCampaignProfile(match, seat) ?? t('otaria.profileUnknown')}
         </span>)}
       </div>
         {(match.deckOutLosses?.length ?? 0) > 0 && <div className={styles.deckOutList}>

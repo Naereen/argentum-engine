@@ -228,6 +228,15 @@ internal object OtariaMarkdownReports {
             appendLine("| ${text(composition)} | $matches |")
         }
         appendLine()
+        appendLine("## Victory reasons")
+        appendLine()
+        appendLine("| Victory reason | Wins |")
+        appendLine("|----------------|-----:|")
+        summary.victoriesByReason.forEach { (reason, wins) ->
+            appendLine("| ${text(reason)} | $wins |")
+        }
+        if (summary.victoriesByReason.isEmpty()) appendLine("| N/A | 0 |")
+        appendLine()
         appendLine("## Deck-Out Reserve Telemetry")
         appendLine()
         appendLine("- Total deck-out losses: ${summary.deckOutStatistics.count}")

@@ -149,6 +149,7 @@ class OtariaReportsTest : FunSpec({
         summary.victoriousMatches.actionsPerTurn.variance shouldBe 1.0
         summary.victoriousMatches.meanActionsPerTurnPerMatch.mean shouldBe 2.0
         summary.outcomesByReason["COMPLETED: DECK_EMPTY"] shouldBe 3
+        summary.victoriesByReason shouldBe mapOf("DECK_EMPTY" to 1)
         val markdown = OtariaMarkdownReports.summary(summary, "batch-matches")
         markdown.contains("Real bot victories: 1 (20.000%") shouldBe true
         markdown.contains("population variance") shouldBe true

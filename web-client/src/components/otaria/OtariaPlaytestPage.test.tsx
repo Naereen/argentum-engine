@@ -72,6 +72,11 @@ describe('Otaria playtest launch panel', () => {
       turns: [{
         turnNumber: 1,
         activePlayerId: 'otaria-ai-1',
+        campaignProfiles: {
+          'otaria-ai-1': 'MIRARI_RUNNER',
+          'otaria-ai-2': 'MIRARI_RUNNER',
+          'otaria-ai-3': 'EXPLORATORY',
+        } as const,
         chosenActions: [{ playerId: 'otaria-ai-1', action: { type: 'OtariaMoveAction', destination: 'Forest' } }],
         steps: [{
           sequence: 12,
@@ -95,6 +100,7 @@ describe('Otaria playtest launch panel', () => {
     expect(html).toContain('Otaria Move Action')
     expect(html).toContain('EXPLORATION')
     expect(html).toContain('Library Size')
+    expect(html).toContain('EXPLORATORY')
     expect(html).toContain('Deck-out reserve losses')
     expect(html).toContain('otaria-ai-2')
     expect(html).toContain('3 reserve cards')

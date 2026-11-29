@@ -2814,6 +2814,8 @@
     "reserveAvailableDeckOuts": "Deck-outs with reserve",
     "reserveDeckOutRange": "Reserve deck-out range",
     "reserveCards": "{{count}} reserve cards",
+    "victoryReasons": "Victory reasons",
+    "noVictoryReasons": "No completed victories recorded",
     "selectMatch": "Select a match to inspect its timeline.",
     "match": "Match",
     "seed": "Seed:",

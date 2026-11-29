@@ -93,6 +93,7 @@ data class OtariaBatchSummary(
     val deckOutStatistics: OtariaDeckOutStatistics =
         OtariaDeckOutStatistics(0, null, null, null, 0, 0, emptyMap(), emptyMap()),
     val deckOutLosses: List<OtariaDeckOutLossSummary> = emptyList(),
+    val victoriesByReason: Map<String, Int> = emptyMap(),
     val allMatches: OtariaStatisticalCohort,
     val victoriousMatches: OtariaStatisticalCohort,
     val startedAt: String? = null,
@@ -140,6 +141,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     private val deckOutLosses = mutableListOf<OtariaDeckOutLossSummary>()
     private val deckOutLossesByProfile = sortedMapOf<String, Int>()
     private val deckOutLossesByController = sortedMapOf<String, Int>()
+    private val victoriesByReason = sortedMapOf<String, Int>()
     private var draws = 0
     private var otherCompleted = 0
 
@@ -179,6 +181,8 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
                         val profile = it.name
                         winsByProfile[profile] = (winsByProfile[profile] ?: 0) + 1
                     }
+                    victoriesByReason[outcome.reason] =
+                        (victoriesByReason[outcome.reason] ?: 0) + 1
                     victorious.add(log)
                 }
                 else -> otherCompleted++
@@ -259,6 +263,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             matchCountsByProfileComposition = compositions.toMap(),
             deckOutStatistics = deckOutStatistics,
             deckOutLosses = deckOutLosses.toList(),
+            victoriesByReason = victoriesByReason.toMap(),
             allMatches = all.summarize(), victoriousMatches = victorious.summarize(),
             startedAt = startedAt, finishedAt = finishedAt, durationSeconds = durationSeconds,
         )

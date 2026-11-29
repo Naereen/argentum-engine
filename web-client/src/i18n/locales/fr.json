@@ -2814,6 +2814,8 @@
     "reserveAvailableDeckOuts": "Épuisements avec réserve",
     "reserveDeckOutRange": "Plage de réserve à l'épuisement",
     "reserveCards": "{{count}} cartes en réserve",
+    "victoryReasons": "Raisons de victoire",
+    "noVictoryReasons": "Aucune victoire terminée enregistrée",
     "selectMatch": "Sélectionnez un match pour voir sa chronologie.",
     "match": "Match",
     "seed": "Graine :",
