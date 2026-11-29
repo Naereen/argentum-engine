@@ -54,6 +54,7 @@ data class OtariaTurnTelemetry(
     val activePlayerId: EntityId,
     val chosenActions: List<OtariaChosenAction>,
     val steps: List<OtariaActionTelemetry>,
+    val campaignProfiles: Map<EntityId, OtariaCampaignProfile> = emptyMap(),
 )
 
 @Serializable
@@ -68,6 +69,7 @@ data class OtariaInitialSeat(
     val position: OtariaPosition,
     val ai: OtariaSimulationAi,
     val resolvedProfileId: String,
+    val campaignProfile: OtariaCampaignProfile = OtariaCampaignProfile.EXPLORATORY,
 )
 
 @Serializable
@@ -164,12 +166,14 @@ internal class OtariaTelemetry {
     private val turns = linkedMapOf<Pair<Int, EntityId>, MutableList<OtariaActionTelemetry>>()
     private val choices = mutableMapOf<Pair<Int, EntityId>, MutableList<OtariaChosenAction>>()
     private val deaths = mutableListOf<OtariaDeathReason>()
+    private val campaignProfiles = mutableMapOf<EntityId, OtariaCampaignProfile>()
     var end: GameEndedEvent? = null
         private set
     var actionCount: Int = 0
         private set
 
     fun record(before: GameState, result: ExecutionResult, action: GameAction) {
+        before.otaria?.campaignProfiles?.let { campaignProfiles.putAll(it) }
         val active = requireNotNull(before.activePlayerId) { "Otaria has no active player" }
         val key = before.turnNumber to active
         val old = snapshots(before)
@@ -201,7 +205,10 @@ internal class OtariaTelemetry {
     }
 
     fun finish(): List<OtariaTurnTelemetry> = turns.map { (key, steps) ->
-        OtariaTurnTelemetry(key.first, key.second, choices[key].orEmpty().toList(), steps.toList())
+        OtariaTurnTelemetry(
+            key.first, key.second, choices[key].orEmpty().toList(), steps.toList(),
+            campaignProfiles.toMap(),
+        )
     }
 
     fun recordedDeaths(): List<OtariaDeathReason> = deaths.toList()

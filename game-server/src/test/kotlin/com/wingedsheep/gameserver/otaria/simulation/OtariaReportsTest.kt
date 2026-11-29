@@ -110,6 +110,9 @@ class OtariaReportsTest : FunSpec({
         summary.truncatedMatches shouldBe 1
         summary.botVictoryRate shouldBe 0.2
         summary.winsByBot shouldBe mapOf("bot-1" to 1)
+        summary.winsByProfile shouldBe mapOf("EXPLORATORY" to 1)
+        summary.appearancesByProfile shouldBe mapOf("EXPLORATORY" to 5)
+        summary.matchCountsByProfileComposition shouldBe mapOf("EXPLORATORY" to 5)
         summary.decisionsByType shouldBe mapOf("MIRARI_DISCOVERED" to 1)
         summary.allMatches.actionsPerMatch.count shouldBe 5
         summary.allMatches.actionsPerMatch.mean shouldBe 1.8

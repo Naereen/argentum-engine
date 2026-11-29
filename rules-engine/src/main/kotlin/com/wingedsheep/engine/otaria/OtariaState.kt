@@ -20,6 +20,14 @@ enum class OtariaCardKind {
 }
 
 @Serializable
+enum class OtariaCampaignProfile {
+    AGGRESSIVE,
+    DEFENSIVE,
+    EXPLORATORY,
+    MIRARI_RUNNER,
+}
+
+@Serializable
 enum class OtariaEventCopyRule {
     EACH_SPELL_CAST_THIS_TURN,
 }
@@ -157,6 +165,8 @@ data class OtariaState(
     val colorPiles: Map<Color, OtariaExplorationPile>,
     val treasurePile: List<OtariaTreasure>,
     val locationPile: List<OtariaLocation>,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val campaignProfiles: Map<EntityId, OtariaCampaignProfile> = emptyMap(),
     val pendingExploration: OtariaPendingExploration? = null,
     val mirariVictoryClaimed: Boolean = false,
     val turn: OtariaTurn? = null,

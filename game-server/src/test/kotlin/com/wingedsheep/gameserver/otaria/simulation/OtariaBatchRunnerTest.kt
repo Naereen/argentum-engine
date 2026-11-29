@@ -46,6 +46,9 @@ class OtariaBatchRunnerTest : FunSpec({
         first.metadata.mapSeed shouldBe 41
         first.metadata.mapTiles.size shouldBe OtariaBoard.tiles.size
         first.metadata.seats shouldBe second.metadata.seats
+        first.metadata.seats.map { it.campaignProfile }.shouldBe(
+            second.metadata.seats.map { it.campaignProfile },
+        )
         first.turns shouldBe second.turns
         first.finalPlayers shouldBe second.finalPlayers
         first.metadata.seats.all { it.cards.size == 20 && it.startingLands.size == 2 } shouldBe true

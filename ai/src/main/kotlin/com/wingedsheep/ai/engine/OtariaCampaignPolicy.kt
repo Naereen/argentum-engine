@@ -119,6 +119,7 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
     }
 
     private fun turnAction(state: GameState, seat: EntityId, player: OtariaPlayerState): OtariaTurnAction {
+        val profile = campaignProfile(state, seat)
         val activeEncounter = requireNotNull(state.otaria).encounters.values.any {
             it.explorerId == seat && seat in it.participants
         }
@@ -136,6 +137,17 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
             return OtariaTurnAction.PREPARE
         }
         val ownStrength = strength(state, seat)
+        if (profile == OtariaCampaignProfile.DEFENSIVE &&
+            strongerThreats(state, seat, player.position).isNotEmpty()
+        ) return OtariaTurnAction.MOVE
+        if (profile == OtariaCampaignProfile.MIRARI_RUNNER) {
+            val mirariTarget = mirariDestination(state, seat, player)
+            if (mirariTarget != null && mirariTarget != player.position) return OtariaTurnAction.MOVE
+        }
+        if (profile == OtariaCampaignProfile.EXPLORATORY &&
+            locationValue(state, player, player.position) > 0 &&
+            danger(state, seat, player.position) == 0.0
+        ) return OtariaTurnAction.EXPLORE
         if (strongerThreats(state, seat, player.position).isNotEmpty()) return OtariaTurnAction.MOVE
         if (state.getZone(seat, Zone.LIBRARY).size > DECK_OUT_LIMIT &&
             hasFavorableCombat(state, seat, player.position, ownStrength)
@@ -328,6 +340,7 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
         player: OtariaPlayerState,
         position: OtariaPosition,
     ): Double {
+        val profile = campaignProfile(state, seat)
         val range = movementRange(state, seat)
         val goal = if (!readyForStar(state, seat)) 0.0 else OtariaLocation.entries.maxOf { location ->
             val value = locationValue(state, player, location.position)
@@ -345,7 +358,20 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
                 COMBAT_GOAL_VALUE / (1 + (remaining + range - 1) / range)
             } ?: 0.0
         } else 0.0
-        return goal + combatGoal + terrainValue(state, seat, position) - danger(state, seat, position)
+        val profileGoal = when (profile) {
+            OtariaCampaignProfile.EXPLORATORY ->
+                locationValue(state, player, position) * 2.0
+            OtariaCampaignProfile.AGGRESSIVE -> combatGoal * 1.5
+            OtariaCampaignProfile.DEFENSIVE -> -danger(state, seat, position) * 1.5
+            OtariaCampaignProfile.MIRARI_RUNNER -> {
+                val target = mirariDestination(state, seat, player)
+                if (target == null) 0.0
+                else (10.0 / (1 + OtariaBoard.distance(position, target))).coerceAtLeast(0.0)
+            }
+            null -> 0.0
+        }
+        return goal + combatGoal + profileGoal + terrainValue(state, seat, position) -
+            danger(state, seat, position)
     }
 
     private fun terrainValue(state: GameState, seat: EntityId, position: OtariaPosition): Double {
@@ -404,8 +430,19 @@ internal class OtariaCampaignPolicy(private val intents: IntentCatalog = IntentC
         return if (emergency) ranked else ranked.filter { it.second.isFinite() }
     }
 
-    private fun preparationThreshold(state: GameState, seat: EntityId): Double =
-        maxOf(5.0, CardSelectionValue.of(state, seat, intents, drawnLater = true).averageDraw() + 2.0)
+    private fun preparationThreshold(state: GameState, seat: EntityId): Double {
+        val base = maxOf(5.0, CardSelectionValue.of(state, seat, intents, drawnLater = true).averageDraw() + 2.0)
+        return base + when (campaignProfile(state, seat)) {
+            OtariaCampaignProfile.AGGRESSIVE -> 2.0
+            OtariaCampaignProfile.DEFENSIVE -> -2.0
+            OtariaCampaignProfile.EXPLORATORY -> -1.0
+            OtariaCampaignProfile.MIRARI_RUNNER -> 0.0
+            null -> 0.0
+        }
+    }
+
+    private fun campaignProfile(state: GameState, seat: EntityId): OtariaCampaignProfile? =
+        state.otaria?.campaignProfiles?.get(seat)
 
     private fun curveBucket(manaValue: Int): Int = manaValue.coerceIn(2, 5)
 

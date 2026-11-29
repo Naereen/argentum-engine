@@ -11,6 +11,7 @@ import com.wingedsheep.gameserver.session.SessionRegistry
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.engine.otaria.OtariaStartingLandSource
+import com.wingedsheep.engine.otaria.OtariaCampaignProfile
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.gameserver.jumpstart.JumpstartPacks
 import io.kotest.assertions.throwables.shouldThrow
@@ -166,7 +167,17 @@ class OtariaPlaytestTest(
 
     test("launch creates one reconnectable human identity and every AI seat for all supported sizes") {
         for (count in 2..4) {
-            val response = post("""{"playerName":"Human explorer","aiOpponents":$count,"color":"GREEN","seed":41}""")
+            val profileJson = (1..count).associateWith { index ->
+                when (index % 4) {
+                    1 -> "AGGRESSIVE"
+                    2 -> "DEFENSIVE"
+                    3 -> "EXPLORATORY"
+                    else -> "MIRARI_RUNNER"
+                }
+            }.entries.joinToString(",") { "\"${it.key}\":\"${it.value}\"" }
+            val response = post(
+                """{"playerName":"Human explorer","aiOpponents":$count,"color":"GREEN","seed":41,"campaignProfiles":{$profileJson}}""",
+            )
             response.statusCode() shouldBe 200
             val body = json.parseToJsonElement(response.body()).jsonObject
             val gameId = body.getValue("sessionId").jsonPrimitive.content
@@ -184,7 +195,10 @@ class OtariaPlaytestTest(
                     seat.getValue("token").jsonPrimitive.content shouldBe "(AI)"
                     ai.isAiPlayer(EntityId(seat.getValue("playerId").jsonPrimitive.content)) shouldBe true
                 }
-                game.getStateSnapshot().shouldNotBeNull().otaria.shouldNotBeNull()
+                val state = game.getStateSnapshot().shouldNotBeNull()
+                val mode = state.otaria.shouldNotBeNull()
+                mode.campaignProfiles.size shouldBe count
+                mode.campaignProfiles.values.toSet().size shouldBe count.coerceAtMost(4)
             } finally {
                 ai.cleanupGame(gameId)
             }
@@ -212,15 +226,27 @@ class OtariaPlaytestTest(
         val create = call(
             "POST",
             "/api/dev/otaria/lobbies",
-            """{"playerName":"Host explorer","tableSize":4,"seatIndex":2,"color":"GREEN","seed":41}""",
+            """{"playerName":"Host explorer","tableSize":4,"seatIndex":2,"color":"GREEN","seed":41,
+                "aiCampaignProfiles":{"0":"AGGRESSIVE","1":"DEFENSIVE","3":"MIRARI_RUNNER"}}""",
         )
         create.statusCode() shouldBe 200
         val host = json.parseToJsonElement(create.body()).jsonObject
         val lobbyId = host.getValue("lobbyId").jsonPrimitive.content
         val hostToken = host.getValue("memberToken").jsonPrimitive.content
         host.getValue("openSeats").jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("0", "1", "3")
+        host.getValue("aiCampaignProfiles").jsonObject.getValue("0").jsonPrimitive.content shouldBe "AGGRESSIVE"
+        host.getValue("aiCampaignProfiles").jsonObject.getValue("1").jsonPrimitive.content shouldBe "DEFENSIVE"
+        host.getValue("aiCampaignProfiles").jsonObject.getValue("3").jsonPrimitive.content shouldBe "MIRARI_RUNNER"
         host.getValue("players").jsonArray.first().jsonObject.getValue("host").jsonPrimitive.boolean shouldBe true
         host.getValue("players").jsonArray.first().jsonObject.getValue("you").jsonPrimitive.boolean shouldBe true
+        val updatedRoles = call(
+            "PUT",
+            "/api/dev/otaria/lobbies/$lobbyId/campaign-profiles",
+            """{"memberToken":"$hostToken","aiCampaignProfiles":{"0":"EXPLORATORY","1":"AGGRESSIVE","3":"DEFENSIVE"}}""",
+        )
+        updatedRoles.statusCode() shouldBe 200
+        val updatedHost = json.parseToJsonElement(updatedRoles.body()).jsonObject
+        updatedHost.getValue("aiCampaignProfiles").jsonObject.getValue("0").jsonPrimitive.content shouldBe "EXPLORATORY"
 
         val join = call(
             "POST",

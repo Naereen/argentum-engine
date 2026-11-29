@@ -154,6 +154,9 @@ class OtariaBatchRunner(
             )
             state = initialized.state
             val mode = requireNotNull(state.otaria)
+            val campaignProfiles = initialized.playerIds.associateWith {
+                OtariaCampaignProfile.entries[random.nextInt(OtariaCampaignProfile.entries.size)]
+            }
             val fixedLocations = config.seats.mapNotNull { it.startingLocation?.let(OtariaLocation::valueOf) }
             require(fixedLocations.distinct().size == fixedLocations.size) { "Starting locations must be distinct" }
             val availableLocations = OtariaLocation.entries.filterNot { it in fixedLocations }.shuffled(random).toMutableList()
@@ -176,7 +179,7 @@ class OtariaBatchRunner(
             require(players.values.map { it.position }.distinct().size == config.players) {
                 "Starting positions must be distinct"
             }
-            state = state.copy(otaria = mode.copy(players = players))
+            state = state.copy(otaria = mode.copy(players = players, campaignProfiles = campaignProfiles))
             initialSeats = initialized.playerIds.mapIndexed { index, id ->
                 val selection = selections[index]
                 val ai = config.seats.getOrNull(index)?.ai ?: config.ai
@@ -185,6 +188,7 @@ class OtariaBatchRunner(
                     id, selection.second, selection.first.player.deck.cards,
                     selection.first.startingBasicLands.map { it.name }, selection.first.deckKind.name,
                     selection.first.startingLandSource.name, player.startingLocation, player.position, ai, ai.resolve().id,
+                    campaignProfiles.getValue(id),
                 )
             }
             val bots = mutableMapOf<Pair<EntityId, EntityId>, AIPlayer>()

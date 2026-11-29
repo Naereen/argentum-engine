@@ -4,6 +4,7 @@ import com.wingedsheep.engine.core.GameAction
 import com.wingedsheep.engine.core.PassPriority
 import com.wingedsheep.engine.core.SubmitDecision
 import com.wingedsheep.engine.core.OtariaDiscoveredTreasure
+import com.wingedsheep.engine.otaria.OtariaCampaignProfile
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -47,6 +48,7 @@ internal object OtariaMarkdownReports {
             appendLine("- Starting home: ${text(seat.startingLocation.displayName)}")
             appendLine("- Starting position: (${seat.position.column}, ${seat.position.row})")
             appendLine("- AI profile: ${text(seat.resolvedProfileId)}")
+            appendLine("- Campaign profile: ${text(seat.campaignProfile.name)}")
             appendLine("- AI overrides: hidden-information determinization = ${seat.ai.determinizeHiddenInformation ?: "profile default"}; " +
                 "card intent = ${seat.ai.useCardIntent ?: "profile default"}")
             appendLine("- Deck: ${seat.boosterId?.let(::text) ?: "Custom"} (${words(seat.deckKind)})")
@@ -190,7 +192,27 @@ internal object OtariaMarkdownReports {
         appendLine("| Bot seat | Wins |")
         appendLine("|----------|------|")
         summary.winsByBot.forEach { (bot, wins) -> appendLine("| ${text(bot)} | $wins |") }
-        appendLine("\nSeat IDs are reused across matches; a seat's deck or AI profile can vary. These are not profile win-rate estimates.")
+        appendLine("\nSeat IDs are reused across matches; a seat's deck or campaign profile can vary.")
+        appendLine()
+        appendLine("## Campaign AI profile win rates")
+        appendLine()
+        appendLine("| Profile | Wins | Appearances | Win rate |")
+        appendLine("|---------|-----:|------------:|---------:|")
+        OtariaCampaignProfile.entries.forEach { profile ->
+            val name = profile.name
+            val wins = summary.winsByProfile[name] ?: 0
+            val appearances = summary.appearancesByProfile[name] ?: 0
+            val rate = if (appearances == 0) 0.0 else wins.toDouble() * 100.0 / appearances
+            appendLine("| ${text(name)} | $wins | $appearances | ${String.format(Locale.US, "%.1f%%", rate)} |")
+        }
+        appendLine()
+        appendLine("## Match counts by profile composition")
+        appendLine()
+        appendLine("| Composition | Matches |")
+        appendLine("|-------------|--------:|")
+        summary.matchCountsByProfileComposition.forEach { (composition, matches) ->
+            appendLine("| ${text(composition)} | $matches |")
+        }
         appendLine()
         counts("End reasons", summary.outcomesByReason)
         counts("Observed decision flags", summary.decisionsByType)

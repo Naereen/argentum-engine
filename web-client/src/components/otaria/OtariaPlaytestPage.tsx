@@ -12,6 +12,7 @@ import styles from './OtariaPlaytestPage.module.css'
 import { useTranslation } from 'react-i18next'
 
 type StartingColor = Color | 'OTHER'
+type CampaignProfile = 'AGGRESSIVE' | 'DEFENSIVE' | 'EXPLORATORY' | 'MIRARI_RUNNER'
 
 interface StartingDeck {
   id: string
@@ -37,6 +38,7 @@ interface OtariaLobby {
   players: OtariaLobbyPlayer[]
   openSeats: number[]
   aiSeatsOnStart: number
+  aiCampaignProfiles?: Record<number, CampaignProfile>
   started: boolean
   memberToken?: string | null
   gameSessionId?: string | null
@@ -83,6 +85,9 @@ interface OtariaSimulationBatch {
     deathsByCategory: Record<string, number>
     actionsByType: Record<string, number>
     resourceChangesByField: Record<string, number>
+    winsByProfile: Record<string, number>
+    appearancesByProfile: Record<string, number>
+    matchCountsByProfileComposition: Record<string, number>
   } | null
 }
 
@@ -92,7 +97,12 @@ interface OtariaSimulationMatch {
     timestamp: string
     seed: number
     playerCount: number
-    seats: Array<{ playerId: string; resolvedProfileId: string; startingLocation: string }>
+    seats: Array<{
+      playerId: string
+      resolvedProfileId: string
+      campaignProfile?: 'AGGRESSIVE' | 'DEFENSIVE' | 'EXPLORATORY' | 'MIRARI_RUNNER'
+      startingLocation: string
+    }>
   }
   turns: Array<{
     turnNumber: number
@@ -214,39 +224,48 @@ function formatSimulationDuration(seconds: number | null): string {
   return `${remainingSeconds}s`
 }
 
-function exportChart(container: HTMLDivElement | null, filename: string) {
+function exportChart(
+  container: HTMLDivElement | null,
+  filename: string,
+  title: string,
+  contextLine: string,
+) {
   const svg = container?.querySelector('svg')
   if (!svg) return
-  const serialized = new XMLSerializer().serializeToString(svg)
-  const blob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const image = new Image()
-  image.onload = () => {
-    const canvas = document.createElement('canvas')
-    const scale = 2
-    canvas.width = svg.viewBox.baseVal.width * scale || svg.clientWidth * scale
-    canvas.height = svg.viewBox.baseVal.height * scale || svg.clientHeight * scale
-    const context = canvas.getContext('2d')
-    if (!context) {
-      URL.revokeObjectURL(url)
-      return
-    }
-    context.scale(scale, scale)
-    context.fillStyle = '#111620'
-    context.fillRect(0, 0, canvas.width / scale, canvas.height / scale)
-    context.drawImage(image, 0, 0)
-    URL.revokeObjectURL(url)
-    canvas.toBlob((png) => {
-      if (!png) return
-      const downloadUrl = URL.createObjectURL(png)
-      const anchor = document.createElement('a')
-      anchor.href = downloadUrl
-      anchor.download = filename
-      anchor.click()
-      URL.revokeObjectURL(downloadUrl)
-    }, 'image/png')
-  }
-  image.src = url
+  const rect = svg.getBoundingClientRect()
+  const chartWidth = Math.max(320, Math.ceil(rect.width || svg.viewBox.baseVal.width || svg.clientWidth || 800))
+  const chartHeight = Math.max(220, Math.ceil(rect.height || svg.viewBox.baseVal.height || svg.clientHeight || 220))
+  const labels = [...svg.querySelectorAll('text')]
+    .map((element) => element.textContent?.trim())
+    .filter((value): value is string => !!value)
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .slice(0, 40)
+  const canvas = document.createElement('canvas')
+  const scale = 2
+  canvas.width = chartWidth * scale
+  canvas.height = Math.max(chartHeight, 64 + labels.length * 16 + 24) * scale
+  const context = canvas.getContext('2d')
+  if (!context) return
+  context.scale(scale, scale)
+  context.fillStyle = '#111620'
+  context.fillRect(0, 0, canvas.width / scale, canvas.height / scale)
+  context.fillStyle = '#f0d7a8'
+  context.font = '700 18px system-ui, sans-serif'
+  context.fillText(title, 18, 25)
+  context.fillStyle = '#bbc3d2'
+  context.font = '12px system-ui, sans-serif'
+  context.fillText(contextLine, 18, 47)
+  context.font = '13px system-ui, sans-serif'
+  labels.forEach((label, index) => context.fillText(label, 18, 82 + index * 16))
+  canvas.toBlob((png) => {
+    if (!png) return
+    const downloadUrl = URL.createObjectURL(png)
+    const anchor = document.createElement('a')
+    anchor.href = downloadUrl
+    anchor.download = filename
+    anchor.click()
+    URL.revokeObjectURL(downloadUrl)
+  }, 'image/png')
 }
 
 export function OtariaSimulationResults() {
@@ -320,10 +339,14 @@ export function OtariaSimulationResults() {
   }
 
   const batch = batches.find((candidate) => candidate.batchId === selectedBatch)
+  const exportContext = batch
+    ? t('otaria.exportContext', { batchId: batch.batchId, matches: matches.length })
+    : t('otaria.exportContextUnknown')
   const turnsChartRef = useRef<HTMLDivElement>(null)
   const deathsChartRef = useRef<HTMLDivElement>(null)
   const resourcesChartRef = useRef<HTMLDivElement>(null)
   const actionsChartRef = useRef<HTMLDivElement>(null)
+  const profilesChartRef = useRef<HTMLDivElement>(null)
   const turnHistogram = useMemo(() => {
     if (matches.length === 0) return []
     const size = 10
@@ -340,6 +363,20 @@ export function OtariaSimulationResults() {
   const deathData = useMemo(() => Object.entries(batch?.summary?.deathsByCategory ?? {})
     .map(([name, count]) => ({ name: name.replaceAll('_', ' ').toLowerCase(), count }))
     .sort((left, right) => right.count - left.count), [batch])
+  const profileData = useMemo(() => {
+    const wins = batch?.summary?.winsByProfile ?? {}
+    const appearances = batch?.summary?.appearancesByProfile ?? {}
+    return ['AGGRESSIVE', 'DEFENSIVE', 'EXPLORATORY', 'MIRARI_RUNNER'].map((name) => {
+      const count = appearances[name] ?? 0
+      const winCount = wins[name] ?? 0
+      return {
+        name,
+        wins: winCount,
+        appearances: count,
+        winRate: count === 0 ? 0 : winCount / count * 100,
+      }
+    })
+  }, [batch])
   const actionData = useMemo(() => Object.entries(batch?.summary?.actionsByType ?? {})
     .map(([name, count]) => ({ name: name.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase()), count }))
     .sort((left, right) => right.count - left.count)
@@ -385,7 +422,9 @@ export function OtariaSimulationResults() {
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
             <h3>{t('otaria.turnHistogram')}</h3>
-            <button type="button" onClick={() => exportChart(turnsChartRef.current, 'otaria-turns.png')}>
+            <button type="button" onClick={() => exportChart(
+              turnsChartRef.current, 'otaria-turns.png', t('otaria.turnHistogram'), exportContext,
+            )}>
               {t('otaria.exportPng')}
             </button>
           </div>
@@ -404,7 +443,9 @@ export function OtariaSimulationResults() {
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
             <h3>{t('otaria.deathReasons')}</h3>
-            <button type="button" onClick={() => exportChart(deathsChartRef.current, 'otaria-deaths.png')}>
+            <button type="button" onClick={() => exportChart(
+              deathsChartRef.current, 'otaria-deaths.png', t('otaria.deathReasons'), exportContext,
+            )}>
               {t('otaria.exportPng')}
             </button>
           </div>
@@ -425,7 +466,10 @@ export function OtariaSimulationResults() {
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
             <h3>{t('otaria.resourceChangesByMatch')}</h3>
-            <button type="button" onClick={() => exportChart(resourcesChartRef.current, 'otaria-resource-changes.png')}>
+            <button type="button" onClick={() => exportChart(
+              resourcesChartRef.current, 'otaria-resource-changes.png',
+              t('otaria.resourceChangesByMatch'), exportContext,
+            )}>
               {t('otaria.exportPng')}
             </button>
           </div>
@@ -444,7 +488,9 @@ export function OtariaSimulationResults() {
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
             <h3>{t('otaria.actionDistribution')}</h3>
-            <button type="button" onClick={() => exportChart(actionsChartRef.current, 'otaria-actions.png')}>
+            <button type="button" onClick={() => exportChart(
+              actionsChartRef.current, 'otaria-actions.png', t('otaria.actionDistribution'), exportContext,
+            )}>
               {t('otaria.exportPng')}
             </button>
           </div>
@@ -458,6 +504,42 @@ export function OtariaSimulationResults() {
                 <Bar dataKey="count" name={t('otaria.actions')} fill="#199e70" />
               </BarChart>
             </ResponsiveContainer>
+          </div>
+        </article>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
+            <h3>{t('otaria.profileWinRates')}</h3>
+            <button type="button" onClick={() => exportChart(
+              profilesChartRef.current, 'otaria-profile-win-rates.png',
+              t('otaria.profileWinRates'), exportContext,
+            )}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div className={styles.chart} ref={profilesChartRef}>
+            {profileData.some((profile) => profile.appearances > 0) ? <ResponsiveContainer width="100%" height={220}>
+              <PieChart>
+                <Pie
+                  data={profileData.filter((profile) => profile.appearances > 0)}
+                  dataKey="winRate"
+                  nameKey="name"
+                  cx="50%"
+                  cy="50%"
+                  outerRadius={78}
+                  label={({ name }) => {
+                    const profile = profileData.find((candidate) => candidate.name === name)
+                    if (!profile) return String(name)
+                    return `${profile.name}: ${profile.winRate.toFixed(1)}% (${profile.wins}/${profile.appearances})`
+                  }}
+                >
+                  {profileData.filter((profile) => profile.appearances > 0).map((profile, index) =>
+                    <Cell key={profile.name} fill={chartColors[index % chartColors.length] ?? '#e3bd78'} />,
+                  )}
+                </Pie>
+                <Tooltip />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noProfileData')}</p>}
           </div>
         </article>
       </div>}
@@ -512,6 +594,10 @@ export function MatchTimeline({ match }: { match: OtariaSimulationMatch }) {
         <span><strong>{t('otaria.seed')}</strong> {match.metadata.seed}</span>
         <span><strong>{t('otaria.players')}</strong> {match.metadata.playerCount}</span>
         <span><strong>{t('otaria.reason')}</strong> {match.outcome.reason}</span>
+        {match.metadata.seats.map((seat, index) => <span key={seat.playerId}>
+          <strong>{t('otaria.seatProfile', { seat: index + 1 })}</strong>{' '}
+          {seat.campaignProfile ?? t('otaria.profileUnknown')}
+        </span>)}
       </div>
       {match.failure && <p className={styles.failure}><strong>{match.failure.type}</strong>: {match.failure.message}</p>}
       <div className={styles.turnToolbar}>
@@ -616,6 +702,7 @@ export function OtariaPlaytestPage() {
   const [boosterId, setBoosterId] = useState('')
   const [fullAi, setFullAi] = useState(false)
   const [aiThinkingDelayMs, setAiThinkingDelayMs] = useState(DEFAULT_AI_ACTION_DELAY_MS)
+  const [campaignProfiles, setCampaignProfiles] = useState<Record<number, CampaignProfile>>({})
   const [online, setOnline] = useState(() => new URLSearchParams(window.location.search).has('lobby'))
   const [lobby, setLobby] = useState<OtariaLobby | null>(null)
   const [inviteLobbyId, setInviteLobbyId] = useState(() =>
@@ -623,6 +710,19 @@ export function OtariaPlaytestPage() {
   )
   const [invitePreview, setInvitePreview] = useState<OtariaLobby | null>(null)
   const [inviteSeat, setInviteSeat] = useState<number | null>(null)
+
+  useEffect(() => {
+    setCampaignProfiles((previous) => {
+      const next: Record<number, CampaignProfile> = {}
+      const profiles: CampaignProfile[] = ['AGGRESSIVE', 'DEFENSIVE', 'EXPLORATORY', 'MIRARI_RUNNER']
+      const aiSeats = Array.from({ length: opponents + 1 }, (_, seat) => seat)
+        .filter((seat) => fullAi || (online ? seat !== hostSeat : seat !== 0))
+      aiSeats.forEach((seat, index) => {
+        next[seat] = previous[seat] ?? profiles[index % profiles.length] ?? 'AGGRESSIVE'
+      })
+      return next
+    })
+  }, [opponents, fullAi, online, hostSeat])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -713,11 +813,15 @@ export function OtariaPlaytestPage() {
           ? {
               playerName: name.trim(), tableSize: opponents + 1, seatIndex: hostSeat,
               color, boosterId: boosterId || null,
+              aiCampaignProfiles: Object.fromEntries(
+                Object.entries(campaignProfiles).filter(([seat]) => Number(seat) !== hostSeat),
+              ),
             }
           : {
               playerName: name.trim(), aiOpponents: opponents, fullAi,
               ...(fullAi ? { aiThinkingDelayMs } : {}),
               color: fullAi ? null : color, boosterId: fullAi ? null : boosterId || null,
+              campaignProfiles,
             }),
       })
       const result = await readOtariaResponse(response)
@@ -795,6 +899,22 @@ export function OtariaPlaytestPage() {
     }
   }
 
+  const setLobbyCampaignProfiles = async (seat: number, profile: CampaignProfile) => {
+    if (!lobby?.memberToken) return
+    const next = { ...(lobby.aiCampaignProfiles ?? {}), [seat]: profile }
+    try {
+      const response = await fetch(`${API}/lobbies/${encodeURIComponent(lobby.lobbyId)}/campaign-profiles`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberToken: lobby.memberToken, aiCampaignProfiles: next }),
+      })
+      setLobby(await readOtariaResponse(response) as OtariaLobby)
+      setError(null)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('otaria.couldNotUpdateCampaignProfiles'))
+    }
+  }
+
   const startLobby = async () => {
     if (!lobby?.memberToken) return
     setStarting(true)
@@ -845,6 +965,8 @@ export function OtariaPlaytestPage() {
         onFullAi={(value) => { setFullAi(value); if (value) setOnline(false) }}
         aiThinkingDelayMs={aiThinkingDelayMs}
         onAiThinkingDelayMs={setAiThinkingDelayMs}
+        campaignProfiles={campaignProfiles}
+        onCampaignProfile={(seat, profile) => setCampaignProfiles((previous) => ({ ...previous, [seat]: profile }))}
         online={online}
         onOnline={(value) => { setOnline(value); if (value) setFullAi(false) }}
         starting={starting}
@@ -857,6 +979,7 @@ export function OtariaPlaytestPage() {
         onJoinLobby={() => void joinLobby()}
         onReady={(ready) => void setReady(ready)}
         onStartLobby={() => void startLobby()}
+        onLobbyCampaignProfile={(seat, profile) => void setLobbyCampaignProfiles(seat, profile)}
       />}
     </DevPage>
   )
@@ -865,7 +988,7 @@ export function OtariaPlaytestPage() {
 export function OtariaPlaytestContents({
   options, name, onName, opponents, onOpponents, hostSeat, onHostSeat, color, onColor, boosterId, onBoosterId,
   fullAi, onFullAi, aiThinkingDelayMs, onAiThinkingDelayMs, online, onOnline, starting, onStart, lobby, invitePreview, inviteUrl, inviteSeat,
-  onInviteSeat, onJoinLobby, onReady, onStartLobby,
+  onInviteSeat, onJoinLobby, onReady, onStartLobby, campaignProfiles, onCampaignProfile, onLobbyCampaignProfile,
 }: {
   options: OtariaPlaytestOptions
   name: string
@@ -894,6 +1017,9 @@ export function OtariaPlaytestContents({
   onJoinLobby: () => void
   onReady: (ready: boolean) => void
   onStartLobby: () => void
+  campaignProfiles: Record<number, CampaignProfile>
+  onCampaignProfile: (seat: number, profile: CampaignProfile) => void
+  onLobbyCampaignProfile: (seat: number, profile: CampaignProfile) => void
 }) {
   const { t } = useTranslation()
   const colorLabel = (value: StartingColor) => value === 'OTHER' ? t('otaria.otherColor') : t(`otaria.colorList.${COLOR_NAMES[value] as 'white' | 'blue' | 'black' | 'red' | 'green'}`)
@@ -953,6 +1079,26 @@ export function OtariaPlaytestContents({
             >{fullAi ? count + 1 : online ? count + 1 : count} {online ? t('otaria.seats') : 'AI'} <small>{t('otaria.playersTotal', { count: count + 1 })}</small></button>)}
           </div>
         </fieldset>}
+        {!lobby && <fieldset className={styles.fieldset} disabled={starting}>
+          <legend>{t('otaria.aiBotRoles')}</legend>
+          <div className={styles.roleGrid}>
+            {Array.from({ length: opponents + 1 }, (_, seat) => seat)
+              .filter((seat) => fullAi || (online ? seat !== hostSeat : seat !== 0))
+              .map((seat) => <label className={styles.roleField} key={seat}>
+                <span>{t('otaria.seat', { number: seat + 1 })}</span>
+                <select
+                  className={pageStyles.input}
+                  value={campaignProfiles[seat] ?? 'AGGRESSIVE'}
+                  onChange={(event) => onCampaignProfile(seat, event.target.value as CampaignProfile)}
+                >
+                  <option value="AGGRESSIVE">AGGRESSIVE</option>
+                  <option value="DEFENSIVE">DEFENSIVE</option>
+                  <option value="EXPLORATORY">EXPLORATORY</option>
+                  <option value="MIRARI_RUNNER">MIRARI_RUNNER</option>
+                </select>
+              </label>)}
+          </div>
+        </fieldset>}
         {!lobby && (fullAi ? <p className={pageStyles.muted}>{t('otaria.randomColors')}</p> : <fieldset className={styles.fieldset} disabled={starting}>
           <legend>{t('otaria.startingBooster')}</legend>
           <div className={styles.colors}>
@@ -1003,6 +1149,21 @@ export function OtariaPlaytestContents({
                 <strong>{t('otaria.seat', { number: seatIndex + 1 })}</strong>
                 <span>{player ? `${player.name}${player.you ? ` (${t('otaria.you')})` : ''}${player.host ? ` · ${t('otaria.host')}` : ''}` : t('otaria.openAiSeat')}</span>
                 {player && <span>{player.ready ? t('otaria.ready') : t('otaria.notReady')}</span>}
+                {!player && lobby.players.find((candidate) => candidate.you)?.host &&
+                  <select
+                    className={pageStyles.input}
+                    aria-label={t('otaria.aiRoleForSeat', { seat: seatIndex + 1 })}
+                    value={lobby.aiCampaignProfiles?.[seatIndex] ?? 'AGGRESSIVE'}
+                    onChange={(event) => onLobbyCampaignProfile(
+                      seatIndex,
+                      event.target.value as CampaignProfile,
+                    )}
+                  >
+                    <option value="AGGRESSIVE">AGGRESSIVE</option>
+                    <option value="DEFENSIVE">DEFENSIVE</option>
+                    <option value="EXPLORATORY">EXPLORATORY</option>
+                    <option value="MIRARI_RUNNER">MIRARI_RUNNER</option>
+                  </select>}
               </li>
             })}
           </ul>

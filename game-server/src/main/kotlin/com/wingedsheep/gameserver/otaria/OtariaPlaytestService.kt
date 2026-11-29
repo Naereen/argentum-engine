@@ -5,6 +5,7 @@ import com.wingedsheep.engine.core.Outcome
 import com.wingedsheep.engine.core.PlayerConfig
 import com.wingedsheep.engine.otaria.OtariaGameInitializer
 import com.wingedsheep.engine.otaria.OtariaStartingDeckKind
+import com.wingedsheep.engine.otaria.OtariaCampaignProfile
 import com.wingedsheep.engine.otaria.OtariaStartingPlayer
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.registry.PrintingRegistry
@@ -35,6 +36,7 @@ data class OtariaPlaytestRequest(
     val seed: Long? = null,
     val fullAi: Boolean? = null,
     val aiThinkingDelayMs: Long? = null,
+    val campaignProfiles: Map<Int, OtariaCampaignProfile>? = null,
 )
 
 data class OtariaLobbyCreateRequest(
@@ -44,6 +46,7 @@ data class OtariaLobbyCreateRequest(
     val color: OtariaStartingColor? = null,
     val boosterId: String? = null,
     val seed: Long? = null,
+    val aiCampaignProfiles: Map<Int, OtariaCampaignProfile>? = null,
 )
 
 data class OtariaLobbyJoinRequest(
@@ -55,6 +58,10 @@ data class OtariaLobbyJoinRequest(
 
 data class OtariaLobbyReadyRequest(val memberToken: String, val ready: Boolean)
 data class OtariaLobbyMemberRequest(val memberToken: String)
+data class OtariaLobbyCampaignProfilesRequest(
+    val memberToken: String,
+    val aiCampaignProfiles: Map<Int, OtariaCampaignProfile>,
+)
 
 data class OtariaLobbyPlayer(
     val seatIndex: Int,
@@ -70,6 +77,7 @@ data class OtariaLobbyResponse(
     val players: List<OtariaLobbyPlayer>,
     val openSeats: List<Int>,
     val aiSeatsOnStart: Int,
+    val aiCampaignProfiles: Map<Int, OtariaCampaignProfile> = emptyMap(),
     val started: Boolean,
     val memberToken: String? = null,
     val gameSessionId: String? = null,
@@ -100,6 +108,7 @@ class OtariaPlaytestService(
         val seed: Long,
         val createdAt: Instant = Instant.now(),
         val players: MutableList<OtariaLobbyMember> = mutableListOf(),
+        val aiCampaignProfiles: MutableMap<Int, OtariaCampaignProfile> = mutableMapOf(),
         var game: com.wingedsheep.gameserver.scenario.ScenarioResponse? = null,
     )
 
@@ -158,12 +167,24 @@ class OtariaPlaytestService(
         val name = validatePlayerName(request.playerName)
         validateDeckChoice(request.color, request.boosterId)
         lobbies.entries.removeIf { it.value.createdAt.isBefore(Instant.now().minusSeconds(6 * 60 * 60)) }
+        request.aiCampaignProfiles?.keys?.forEach { seat ->
+            require(seat in 0 until request.tableSize && seat != request.seatIndex) {
+                "AI campaign profiles only apply to unoccupied AI seats"
+            }
+        }
 
         val lobby = OtariaLobby(
             id = UUID.randomUUID().toString(),
             tableSize = request.tableSize,
             seed = request.seed ?: Random.nextLong(),
         )
+        val random = Random(lobby.seed)
+        val occupiedSeat = request.seatIndex
+        (0 until lobby.tableSize).filter { it != occupiedSeat }.forEach { seat ->
+            lobby.aiCampaignProfiles[seat] =
+                request.aiCampaignProfiles?.get(seat)
+                    ?: OtariaCampaignProfile.entries[random.nextInt(OtariaCampaignProfile.entries.size)]
+        }
         lobby.players += OtariaLobbyMember(
             token = newToken(),
             name = name,
@@ -213,6 +234,27 @@ class OtariaPlaytestService(
             val member = requireMember(lobby, request.memberToken)
             member.ready = request.ready
             return lobbyView(lobby, member)
+        }
+    }
+
+    fun setLobbyCampaignProfiles(
+        lobbyId: String,
+        request: OtariaLobbyCampaignProfilesRequest,
+    ): OtariaLobbyResponse {
+        val lobby = findLobby(lobbyId)
+        synchronized(lobby) {
+            require(lobby.game == null) { "This Otaria game has already started" }
+            val host = requireMember(lobby, request.memberToken)
+            require(host.isHost) { "Only the lobby host can configure AI campaign profiles" }
+            val occupiedSeats = lobby.players.map { it.seatIndex }.toSet()
+            request.aiCampaignProfiles.forEach { (seat, _) ->
+                require(seat in 0 until lobby.tableSize && seat !in occupiedSeats) {
+                    "AI campaign profiles only apply to unoccupied AI seats"
+                }
+            }
+            lobby.aiCampaignProfiles.clear()
+            lobby.aiCampaignProfiles.putAll(request.aiCampaignProfiles)
+            return lobbyView(lobby, host)
         }
     }
 
@@ -278,8 +320,20 @@ class OtariaPlaytestService(
                 startingLandSource = deck.startingLandSource,
             )
         }
-        return OtariaGameInitializer(cards, printings).initialize(
+        val initialized = OtariaGameInitializer(cards, printings).initialize(
             players, OtariaSuppliesCatalog.create(), seed,
+        )
+        val campaignProfiles = initialized.playerIds.mapIndexedNotNull { index, id ->
+            val profile = request.campaignProfiles?.get(index)
+                ?: if (index == 0 && request.fullAi != true) null
+                else OtariaCampaignProfile.entries[random.nextInt(OtariaCampaignProfile.entries.size)]
+            profile?.let { id to it }
+        }.toMap()
+        val mode = requireNotNull(initialized.state.otaria)
+        return initialized.copy(
+            state = initialized.state.copy(
+                otaria = mode.copy(campaignProfiles = campaignProfiles),
+            ),
         )
     }
 
@@ -303,8 +357,20 @@ class OtariaPlaytestService(
                 startingLandSource = deck.startingLandSource,
             )
         }
-        return OtariaGameInitializer(cards, printings).initialize(
+        val initialized = OtariaGameInitializer(cards, printings).initialize(
             players, OtariaSuppliesCatalog.create(), lobby.seed,
+        )
+        val campaignProfiles = initialized.playerIds.mapIndexedNotNull { index, id ->
+            if (membersBySeat[index] != null) null
+            else (lobby.aiCampaignProfiles[index]
+                ?: OtariaCampaignProfile.entries[random.nextInt(OtariaCampaignProfile.entries.size)])
+                .let { id to it }
+        }.toMap()
+        val mode = requireNotNull(initialized.state.otaria)
+        return initialized.copy(
+            state = initialized.state.copy(
+                otaria = mode.copy(campaignProfiles = campaignProfiles),
+            ),
         )
     }
 
@@ -318,6 +384,9 @@ class OtariaPlaytestService(
             },
             openSeats = (0 until lobby.tableSize).filter { seat -> lobby.players.none { it.seatIndex == seat } },
             aiSeatsOnStart = lobby.tableSize - lobby.players.size,
+            aiCampaignProfiles = lobby.aiCampaignProfiles
+                .filterKeys { seat -> lobby.players.none { it.seatIndex == seat } }
+                .toMap(),
             started = game != null,
             memberToken = member?.token,
             gameSessionId = game?.sessionId,

@@ -41,6 +41,9 @@ function render(overrides: Partial<Parameters<typeof OtariaPlaytestContents>[0]>
     inviteUrl={overrides.inviteUrl ?? null} inviteSeat={overrides.inviteSeat ?? null}
     onInviteSeat={overrides.onInviteSeat ?? (() => {})} onJoinLobby={overrides.onJoinLobby ?? (() => {})}
     onReady={overrides.onReady ?? (() => {})} onStartLobby={overrides.onStartLobby ?? (() => {})}
+    campaignProfiles={{}}
+    onCampaignProfile={() => {}}
+    onLobbyCampaignProfile={() => {}}
   /></MemoryRouter></I18nextProvider>)
 }
 

@@ -6,6 +6,7 @@ import com.wingedsheep.gameserver.otaria.OtariaLobbyCreateRequest
 import com.wingedsheep.gameserver.otaria.OtariaLobbyJoinRequest
 import com.wingedsheep.gameserver.otaria.OtariaLobbyMemberRequest
 import com.wingedsheep.gameserver.otaria.OtariaLobbyReadyRequest
+import com.wingedsheep.gameserver.otaria.OtariaLobbyCampaignProfilesRequest
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -43,6 +44,12 @@ class OtariaPlaytestController(private val playtest: OtariaPlaytestService) {
     @PutMapping("/lobbies/{lobbyId}/ready")
     fun setReady(@PathVariable lobbyId: String, @RequestBody request: OtariaLobbyReadyRequest) =
         playtest.setLobbyReady(lobbyId, request)
+
+    @PutMapping("/lobbies/{lobbyId}/campaign-profiles")
+    fun setCampaignProfiles(
+        @PathVariable lobbyId: String,
+        @RequestBody request: OtariaLobbyCampaignProfilesRequest,
+    ) = playtest.setLobbyCampaignProfiles(lobbyId, request)
 
     @PostMapping("/lobbies/{lobbyId}/start")
     fun startLobby(@PathVariable lobbyId: String, @RequestBody request: OtariaLobbyMemberRequest) =

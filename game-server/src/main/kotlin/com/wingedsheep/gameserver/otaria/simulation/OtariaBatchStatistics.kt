@@ -1,5 +1,6 @@
 package com.wingedsheep.gameserver.otaria.simulation
 
+import com.wingedsheep.engine.otaria.OtariaCampaignProfile
 import kotlinx.serialization.Serializable
 import kotlin.math.sqrt
 
@@ -62,6 +63,9 @@ data class OtariaBatchSummary(
     val deathsByCategory: Map<String, Int> = emptyMap(),
     val actionsByType: Map<String, Int> = emptyMap(),
     val resourceChangesByField: Map<String, Int> = emptyMap(),
+    val winsByProfile: Map<String, Int> = emptyMap(),
+    val appearancesByProfile: Map<String, Int> = emptyMap(),
+    val matchCountsByProfileComposition: Map<String, Int> = emptyMap(),
     val allMatches: OtariaStatisticalCohort,
     val victoriousMatches: OtariaStatisticalCohort,
     val startedAt: String? = null,
@@ -103,6 +107,9 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     private val deaths = sortedMapOf<String, Int>()
     private val actions = sortedMapOf<String, Int>()
     private val resourceChanges = sortedMapOf<String, Int>()
+    private val winsByProfile = sortedMapOf<String, Int>()
+    private val appearancesByProfile = sortedMapOf<String, Int>()
+    private val compositions = sortedMapOf<String, Int>()
     private var draws = 0
     private var otherCompleted = 0
 
@@ -119,6 +126,18 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
         statuses[outcome.status] = (statuses[outcome.status] ?: 0) + 1
         val reason = "${outcome.status}: ${outcome.reason}"
         reasons[reason] = (reasons[reason] ?: 0) + 1
+        val composition = log.metadata.seats
+            .map { it.campaignProfile.name }
+            .sorted()
+            .joinToString("+")
+        if (composition.isNotBlank()) {
+            compositions[composition] = (compositions[composition] ?: 0) + 1
+        }
+        log.metadata.seats.forEach { seat ->
+            val profile = seat.campaignProfile.name
+            appearancesByProfile[profile] = (appearancesByProfile[profile] ?: 0) + 1
+            winsByProfile.putIfAbsent(profile, 0)
+        }
         log.metadata.seats.forEach { wins.putIfAbsent(it.playerId.value, 0) }
         if (outcome.status == "COMPLETED") {
             when {
@@ -126,6 +145,10 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
                 log.failure == null && log.metadata.seats.any { it.playerId == outcome.winnerId } -> {
                     val winner = outcome.winnerId.value
                     wins[winner] = wins.getValue(winner) + 1
+                    log.metadata.seats.firstOrNull { it.playerId == outcome.winnerId }?.campaignProfile?.let {
+                        val profile = it.name
+                        winsByProfile[profile] = (winsByProfile[profile] ?: 0) + 1
+                    }
                     victorious.add(log)
                 }
                 else -> otherCompleted++
@@ -175,6 +198,9 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             winsByBot = wins.toMap(), outcomesByReason = reasons.toMap(), decisionsByType = decisions.toMap(),
             deathsByCategory = deaths.toMap(), actionsByType = actions.toMap(),
             resourceChangesByField = resourceChanges.toMap(),
+            winsByProfile = winsByProfile.toMap(),
+            appearancesByProfile = appearancesByProfile.toMap(),
+            matchCountsByProfileComposition = compositions.toMap(),
             allMatches = all.summarize(), victoriousMatches = victorious.summarize(),
             startedAt = startedAt, finishedAt = finishedAt, durationSeconds = durationSeconds,
         )
