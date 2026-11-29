@@ -91,4 +91,50 @@ class OtariaTelemetryTest : FunSpec({
 
         telemetry.finish().single().steps.single().changes shouldBe emptyList()
     }
+
+    test("life loss records a self-inflicted death reason") {
+        val result = ExecutionResult.success(
+            before.copy(turnNumber = 8),
+            listOf(
+                LifeChangedEvent(seat, 1, -1, LifeChangeReason.PAYMENT),
+                PlayerLostEvent(seat, GameEndReason.LIFE_ZERO),
+            ),
+        )
+        val telemetry = OtariaTelemetry()
+        telemetry.record(before, result, PassPriority(seat))
+
+        telemetry.recordedDeaths().single().category shouldBe OtariaDeathCategory.SELF_INFLICTED_EFFECT
+        telemetry.recordedDeaths().single().lifeChangeReason shouldBe LifeChangeReason.PAYMENT
+    }
+
+    test("boss damage identifies the encounter card and boss death reason") {
+        val boss = OtariaPileCard("Darksteel Colossus", OtariaCardKind.BOSS)
+        val source = EntityId("boss-creature")
+        val encounter = OtariaEncounter(
+            explorerId = seat,
+            managerId = seat,
+            position = OtariaPosition(1, 1),
+            source = OtariaExplorationSource.Star(OtariaLocation.CABAL_CITY),
+            primaryId = source,
+            pileCard = boss,
+        )
+        val after = before.copy(otaria = mode.copy(
+            encounters = mapOf(seat to encounter),
+        ))
+        val result = ExecutionResult.success(
+            after,
+            listOf(
+                DamageDealtEvent(source, seat, 2, true, sourceName = boss.name),
+                LifeChangedEvent(seat, 2, -1, LifeChangeReason.DAMAGE),
+                PlayerLostEvent(seat, GameEndReason.LIFE_ZERO),
+            ),
+        )
+        val telemetry = OtariaTelemetry()
+        telemetry.record(before, result, PassPriority(seat))
+
+        val death = telemetry.recordedDeaths().single()
+        death.category shouldBe OtariaDeathCategory.BOSS
+        death.damageSourceId shouldBe source
+        death.encounterCardName shouldBe boss.name
+    }
 })

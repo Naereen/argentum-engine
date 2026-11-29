@@ -283,6 +283,7 @@ class OtariaBatchRunner(
                 exception.javaClass.name, exception.message ?: exception.javaClass.simpleName,
                 exception.stackTraceToString(), attempted, state?.turnNumber,
                 state?.step?.name, state?.priorityPlayerId, state?.pendingDecision?.toString(),
+                state?.activePlayerId, state?.let(::snapshots).orEmpty(),
             )
             logger.error("Otaria match $matchId failed at turn ${state?.turnNumber}: ${failure.message}", exception)
         }
@@ -305,6 +306,7 @@ class OtariaBatchRunner(
                 turns.size, telemetry.actionCount, reason,
             ),
             failure = failure,
+            deaths = telemetry.recordedDeaths(),
         )
     }
 

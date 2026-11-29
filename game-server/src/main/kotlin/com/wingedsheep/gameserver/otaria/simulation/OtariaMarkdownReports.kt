@@ -117,6 +117,22 @@ internal object OtariaMarkdownReports {
                 "${value.life ?: "N/A"} | ${tokens(value)} | ${position(value)} | ${value.active} |")
         }
         if (log.finalPlayers.isEmpty()) appendLine("\nNo initialized player state is available.")
+        if (log.deaths.isNotEmpty()) {
+            appendLine()
+            appendLine("## Death reasons")
+            appendLine()
+            appendLine("| Player | Main reason | Life-change reason | Damage | Source | Encounter card | Detail |")
+            appendLine("|--------|-------------|--------------------|--------|--------|----------------|--------|")
+            log.deaths.forEach { death ->
+                appendLine(
+                    "| ${text(death.playerId.value)} | ${words(death.category.name)} | " +
+                        "${death.lifeChangeReason?.name?.let(::words) ?: "N/A"} | " +
+                        "${death.damageAmount ?: "N/A"} | " +
+                        "${death.damageSourceName ?: death.damageSourceId?.value ?: death.sourcePlayerId?.value ?: "N/A"} | " +
+                        "${death.encounterCardName?.let(::text) ?: "N/A"} | ${text(death.detail)} |",
+                )
+            }
+        }
         log.failure?.let {
             appendLine()
             appendLine("## Failure diagnostics")
@@ -125,7 +141,20 @@ internal object OtariaMarkdownReports {
             appendLine("- Message: ${text(it.message)}")
             appendLine("- Turn: ${it.turnNumber ?: "Not initialized"}; step: ${it.step?.let(::words) ?: "N/A"}")
             appendLine("- Priority holder: ${it.priorityPlayerId?.value?.let(::text) ?: "None"}")
+            appendLine("- Active player: ${it.activePlayerId?.value?.let(::text) ?: "None"}")
             appendLine("- Pending decision: ${it.pendingDecision?.let(::text) ?: "None"}")
+            if (it.players.isNotEmpty()) {
+                appendLine()
+                appendLine("<details><summary>Full player state at failure</summary>")
+                appendLine()
+                appendLine("| Player | Library | Hand | Reserve | Life | Treasure tokens | Position | Active |")
+                appendLine("|--------|---------|------|---------|------|-----------------|----------|--------|")
+                it.players.forEach { (id, value) ->
+                    appendLine("| ${text(id.value)} | ${value.librarySize} | ${value.handSize} | ${value.reserveCount} | " +
+                        "${value.life ?: "N/A"} | ${tokens(value)} | ${position(value)} | ${value.active} |")
+                }
+                appendLine("\n</details>")
+            }
             it.attemptedAction?.let { action ->
                 appendLine("\nAttempted action (not counted as accepted):\n")
                 code(OtariaBatchRunner.json.encodeToString(action), "json")
