@@ -2775,6 +2775,8 @@
     "simulationLab": "Headless simulation lab",
     "simulationResults": "Simulation results",
     "simulationBatch": "Batch",
+    "batchGames": "{{count}} games",
+    "batchPlayers": "{{count}} players",
     "loadingSimulationResults": "Loading simulation batches…",
     "simulationLabUnavailable": "This page requires the local server with developer endpoints enabled.",
     "simulationsCouldNotLoad": "Could not load Otaria simulation results.",

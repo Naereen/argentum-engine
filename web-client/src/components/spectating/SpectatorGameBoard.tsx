@@ -89,6 +89,11 @@ export function SpectatorGameBoard() {
   }
 
   // Render the game board in spectator mode
+  const allSeatsAi = players.length > 0 && players.every((player) =>
+    player.name.startsWith('[AI]') ||
+    player.name.includes('(AI)') ||
+    player.name.startsWith('Otaria AI'),
+  )
   return (
     <SpectatorContext.Provider
       value={{
@@ -105,7 +110,7 @@ export function SpectatorGameBoard() {
           player2Name={spectatingState.player2Name}
           seatIds={isMultiPod ? players.map((p) => p.playerId) : [spectatingState.player1Id, spectatingState.player2Id]}
           onBack={stopSpectating}
-          onEndFullAi={players.length > 0 && players.every((p) => p.isAi) ? cancelGame : undefined}
+          {...(allSeatsAi ? { onEndFullAi: cancelGame } : {})}
           {...(isMultiPod
             ? {
                 matchupOverride: players.map((p) => p.name).join(' · '),
@@ -157,7 +162,6 @@ function SpectatorLoadingView({
   onBack: () => void
 }) {
   const { t } = useTranslation()
-  const [confirmingEnd, setConfirmingEnd] = useState(false)
   return (
     <div style={styles.container}>
       <div style={styles.loadingContent}>
@@ -199,6 +203,7 @@ function SpectatorHeader({
   seatSwitcher?: { bottomName: string; onCycle: () => void }
 }) {
   const { t } = useTranslation()
+  const [confirmingEnd, setConfirmingEnd] = useState(false)
   return (
     <div style={styles.header}>
       <button onClick={onBack} style={styles.backButton}>

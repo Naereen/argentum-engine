@@ -2775,6 +2775,8 @@
     "simulationLab": "Laboratoire de simulations autonomes",
     "simulationResults": "Résultats des simulations",
     "simulationBatch": "Lot",
+    "batchGames": "{{count}} matchs",
+    "batchPlayers": "{{count}} joueurs",
     "loadingSimulationResults": "Chargement des lots de simulation…",
     "simulationLabUnavailable": "Cette page nécessite le serveur local avec les points de terminaison développeur activés.",
     "simulationsCouldNotLoad": "Impossible de charger les résultats des simulations Otaria.",

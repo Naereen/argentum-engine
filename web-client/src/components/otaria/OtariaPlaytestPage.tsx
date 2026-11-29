@@ -74,6 +74,7 @@ interface OtariaSimulationBatch {
   durationSeconds: number | null
   summary: {
     matches: number
+    playerCount: number | null
     completedMatches: number
     botVictories: number
     draws: number
@@ -254,6 +255,21 @@ function formatSimulationDuration(seconds: number | null): string {
   return `${remainingSeconds}s`
 }
 
+function formatBatchOption(candidate: OtariaSimulationBatch, translator: unknown): string {
+  const t = translator as (key: string, options?: Record<string, unknown>) => string
+  const date = formatSimulationTime(candidate.startedAt)
+  const duration = formatSimulationDuration(candidate.durationSeconds)
+  const matches = candidate.summary?.matches
+  const playerCount = candidate.summary?.playerCount
+  const hash = candidate.batchId.slice(0, 8)
+  const parts = [date]
+  if (duration !== '—') parts.push(duration)
+  if (matches !== undefined) parts.push(t('otaria.batchGames', { count: matches }))
+  if (playerCount !== null && playerCount !== undefined) parts.push(t('otaria.batchPlayers', { count: playerCount }))
+  parts.push(hash)
+  return parts.join(' · ')
+}
+
 function seatCampaignProfile(
   match: OtariaSimulationMatch,
   seat: OtariaSimulationMatch['metadata']['seats'][number],
@@ -266,39 +282,125 @@ function seatCampaignProfile(
   return null
 }
 
+const EXPORT_COLORS = ['#e3bd78', '#3987e5', '#199e70', '#e66767', '#9b79d0', '#d8a657']
+
 function exportChart(
   container: HTMLDivElement | null,
   filename: string,
   title: string,
   contextLine: string,
+  options?: {
+    kind: 'pie' | 'bar' | 'line'
+    data: Array<{ name: string, value: number, label?: string }>
+  },
 ) {
-  const svg = container?.querySelector('svg')
-  if (!svg) return
-  const rect = svg.getBoundingClientRect()
-  const chartWidth = Math.max(320, Math.ceil(rect.width || svg.viewBox.baseVal.width || svg.clientWidth || 800))
-  const chartHeight = Math.max(220, Math.ceil(rect.height || svg.viewBox.baseVal.height || svg.clientHeight || 220))
-  const labels = [...svg.querySelectorAll('text')]
-    .map((element) => element.textContent?.trim())
-    .filter((value): value is string => !!value)
-    .filter((value, index, values) => values.indexOf(value) === index)
-    .slice(0, 40)
+  const rect = container?.getBoundingClientRect()
+  const chartWidth = Math.max(640, Math.ceil(rect?.width || 800))
+  const chartHeight = Math.max(320, Math.ceil(rect?.height || 220))
+  const headerHeight = 64
   const canvas = document.createElement('canvas')
   const scale = 2
   canvas.width = chartWidth * scale
-  canvas.height = Math.max(chartHeight, 64 + labels.length * 16 + 24) * scale
+  canvas.height = (headerHeight + chartHeight) * scale
   const context = canvas.getContext('2d')
   if (!context) return
   context.scale(scale, scale)
   context.fillStyle = '#111620'
-  context.fillRect(0, 0, canvas.width / scale, canvas.height / scale)
+  context.fillRect(0, 0, chartWidth, headerHeight + chartHeight)
   context.fillStyle = '#f0d7a8'
   context.font = '700 18px system-ui, sans-serif'
   context.fillText(title, 18, 25)
   context.fillStyle = '#bbc3d2'
   context.font = '12px system-ui, sans-serif'
   context.fillText(contextLine, 18, 47)
-  context.font = '13px system-ui, sans-serif'
-  labels.forEach((label, index) => context.fillText(label, 18, 82 + index * 16))
+
+  if (options) {
+    const data = options.data.filter((item) => item.value !== 0)
+    if (options.kind === 'pie') {
+      const total = data.reduce((sum, item) => sum + item.value, 0)
+      if (total > 0) {
+        const pieX = chartWidth / 2
+        const pieY = headerHeight + chartHeight * 0.42
+        const radius = Math.min(chartWidth * 0.22, chartHeight * 0.34)
+        let angle = -Math.PI / 2
+        data.forEach((item, index) => {
+          const slice = item.value / total * Math.PI * 2
+          context.beginPath()
+          context.moveTo(pieX, pieY)
+          context.arc(pieX, pieY, radius, angle, angle + slice)
+          context.closePath()
+          context.fillStyle = EXPORT_COLORS[index % EXPORT_COLORS.length] ?? '#e3bd78'
+          context.fill()
+          context.strokeStyle = '#ffffff'
+          context.lineWidth = 1
+          context.stroke()
+          angle += slice
+        })
+        const legendY = headerHeight + chartHeight - 36
+        data.forEach((item, index) => {
+          const column = index % 2
+          const row = Math.floor(index / 2)
+          const x = 28 + column * (chartWidth / 2)
+          const y = legendY - Math.max(0, row * 18)
+          context.fillStyle = EXPORT_COLORS[index % EXPORT_COLORS.length] ?? '#e3bd78'
+          context.fillRect(x, y - 10, 12, 12)
+          context.fillStyle = '#bbc3d2'
+          context.font = '13px system-ui, sans-serif'
+          context.fillText(item.label ?? `${item.name}: ${item.value}`, x + 18, y)
+        })
+      }
+    } else if (options.kind === 'bar') {
+      const left = 190
+      const right = 28
+      const top = headerHeight + 24
+      const bottom = headerHeight + chartHeight - 42
+      const plotWidth = chartWidth - left - right
+      const plotHeight = bottom - top
+      const max = Math.max(...data.map((item) => item.value), 1)
+      const rowHeight = plotHeight / Math.max(data.length, 1)
+      data.forEach((item, index) => {
+        const y = top + index * rowHeight + rowHeight * 0.25
+        context.fillStyle = '#bbc3d2'
+        context.font = '13px system-ui, sans-serif'
+        context.textAlign = 'right'
+        context.fillText(item.name, left - 12, y + rowHeight * 0.35)
+        context.textAlign = 'left'
+        context.fillStyle = '#199e70'
+        context.fillRect(left, y, plotWidth * item.value / max, rowHeight * 0.5)
+        context.fillStyle = '#bbc3d2'
+        context.fillText(String(item.value), left + plotWidth * item.value / max + 6, y + rowHeight * 0.38)
+      })
+      context.fillStyle = '#303646'
+      context.fillRect(left, bottom, plotWidth, 1)
+    } else {
+      const left = 48
+      const right = 28
+      const top = headerHeight + 24
+      const bottom = headerHeight + chartHeight - 42
+      const plotWidth = chartWidth - left - right
+      const plotHeight = bottom - top
+      const max = Math.max(...data.map((item) => item.value), 1)
+      context.strokeStyle = '#3987e5'
+      context.lineWidth = 2
+      context.beginPath()
+      data.forEach((item, index) => {
+        const x = data.length === 1 ? left : left + index * plotWidth / (data.length - 1)
+        const y = bottom - item.value / max * plotHeight
+        if (index === 0) context.moveTo(x, y)
+        else context.lineTo(x, y)
+      })
+      context.stroke()
+      data.forEach((item, index) => {
+        const x = data.length === 1 ? left : left + index * plotWidth / (data.length - 1)
+        const y = bottom - item.value / max * plotHeight
+        context.fillStyle = '#3987e5'
+        context.beginPath()
+        context.arc(x, y, 3, 0, Math.PI * 2)
+        context.fill()
+      })
+    }
+  }
+
   canvas.toBlob((png) => {
     if (!png) return
     const downloadUrl = URL.createObjectURL(png)
@@ -447,7 +549,7 @@ export function OtariaSimulationResults() {
           {t('otaria.simulationBatch')}
           <select className={pageStyles.input} value={selectedBatch ?? ''} onChange={(event) => setSelectedBatch(event.target.value)}>
             {batches.map((candidate) => <option key={candidate.batchId} value={candidate.batchId}>
-              {candidate.batchId.slice(0, 8)}
+              {formatBatchOption(candidate, t)}
             </option>)}
           </select>
         </label>}
@@ -481,6 +583,7 @@ export function OtariaSimulationResults() {
             <h3>{t('otaria.turnHistogram')}</h3>
             <button type="button" onClick={() => exportChart(
               turnsChartRef.current, 'otaria-turns.png', t('otaria.turnHistogram'), exportContext,
+              { kind: 'bar', data: turnHistogram.map((item) => ({ name: item.range, value: item.count })) },
             )}>
               {t('otaria.exportPng')}
             </button>
@@ -499,10 +602,34 @@ export function OtariaSimulationResults() {
         </article>
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
+            <h3>{t('otaria.resourceChangesByMatch')}</h3>
+            <button type="button" onClick={() => exportChart(
+              resourcesChartRef.current, 'otaria-resource-changes.png',
+              t('otaria.resourceChangesByMatch'), exportContext,
+              { kind: 'line', data: resourceChanges.map((item) => ({ name: String(item.match), value: item.changes })) },
+            )}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div className={styles.chart} ref={resourcesChartRef}>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={resourceChanges} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
+                <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
+                <XAxis dataKey="match" stroke="#bbc3d2" />
+                <YAxis allowDecimals={false} stroke="#bbc3d2" />
+                <Tooltip />
+                <Line type="monotone" dataKey="changes" name={t('otaria.resourceChanges')} stroke="#3987e5" strokeWidth={2} dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
             <h3>{t('otaria.victoryReasons')}</h3>
             <button type="button" onClick={() => exportChart(
               victoriesChartRef.current, 'otaria-victory-reasons.png',
               t('otaria.victoryReasons'), exportContext,
+              { kind: 'pie', data: victoryReasonData.map((item) => ({ name: item.name, value: item.count, label: `${item.name}: ${item.count}` })) },
             )}>
               {t('otaria.exportPng')}
             </button>
@@ -526,6 +653,7 @@ export function OtariaSimulationResults() {
             <h3>{t('otaria.deathReasons')}</h3>
             <button type="button" onClick={() => exportChart(
               deathsChartRef.current, 'otaria-deaths.png', t('otaria.deathReasons'), exportContext,
+              { kind: 'pie', data: deathData.map((item) => ({ name: item.name, value: item.count, label: `${item.name}: ${item.count}` })) },
             )}>
               {t('otaria.exportPng')}
             </button>
@@ -546,31 +674,10 @@ export function OtariaSimulationResults() {
         </article>
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
-            <h3>{t('otaria.resourceChangesByMatch')}</h3>
-            <button type="button" onClick={() => exportChart(
-              resourcesChartRef.current, 'otaria-resource-changes.png',
-              t('otaria.resourceChangesByMatch'), exportContext,
-            )}>
-              {t('otaria.exportPng')}
-            </button>
-          </div>
-          <div className={styles.chart} ref={resourcesChartRef}>
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={resourceChanges} margin={{ top: 8, right: 12, bottom: 8, left: 0 }}>
-                <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
-                <XAxis dataKey="match" stroke="#bbc3d2" />
-                <YAxis allowDecimals={false} stroke="#bbc3d2" />
-                <Tooltip />
-                <Line type="monotone" dataKey="changes" name={t('otaria.resourceChanges')} stroke="#3987e5" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-        <article className={styles.chartCard}>
-          <div className={styles.chartHeading}>
             <h3>{t('otaria.actionDistribution')}</h3>
             <button type="button" onClick={() => exportChart(
               actionsChartRef.current, 'otaria-actions.png', t('otaria.actionDistribution'), exportContext,
+              { kind: 'bar', data: actionData.map((item) => ({ name: item.name, value: item.count })) },
             )}>
               {t('otaria.exportPng')}
             </button>
@@ -593,6 +700,16 @@ export function OtariaSimulationResults() {
             <button type="button" onClick={() => exportChart(
               profilesChartRef.current, 'otaria-profile-win-rates.png',
               t('otaria.profileWinRates'), exportContext,
+              {
+                kind: 'pie',
+                data: profileData
+                  .filter((item) => item.appearances > 0)
+                  .map((item) => ({
+                    name: item.name,
+                    value: item.winRate,
+                    label: `${item.name}: ${item.winRate.toFixed(1)}% (${item.wins}/${item.appearances})`,
+                  })),
+              },
             )}>
               {t('otaria.exportPng')}
             </button>
@@ -613,7 +730,9 @@ export function OtariaSimulationResults() {
                     <Cell key={profile.name} fill={chartColors[index % chartColors.length] ?? '#e3bd78'} />,
                   )}
                 </Pie>
-                <Tooltip />
+                <Tooltip formatter={(value, name) =>
+                  [`${Number(value).toFixed(1)} %`, String(name)]
+                } />
                 <Legend />
               </PieChart>
             </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noProfileData')}</p>}

@@ -74,6 +74,7 @@ data class OtariaBatchSummary(
     val batchId: String,
     val jsonlFile: String,
     val matches: Int,
+    val playerCount: Int? = null,
     val completedMatches: Int,
     val botVictories: Int,
     val draws: Int,
@@ -142,6 +143,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     private val deckOutLossesByProfile = sortedMapOf<String, Int>()
     private val deckOutLossesByController = sortedMapOf<String, Int>()
     private val victoriesByReason = sortedMapOf<String, Int>()
+    private var playerCount: Int? = null
     private var draws = 0
     private var otherCompleted = 0
 
@@ -154,6 +156,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             outcome.totalActions.toLong() == log.turns.sumOf { it.steps.size.toLong() }) {
             "Match totals disagree with recorded telemetry: ${log.metadata.matchId}"
         }
+        playerCount = log.metadata.playerCount
         all.add(log)
         statuses[outcome.status] = (statuses[outcome.status] ?: 0) + 1
         val reason = "${outcome.status}: ${outcome.reason}"
@@ -251,6 +254,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
         )
         return OtariaBatchSummary(
             batchId = batchId, jsonlFile = jsonlFile, matches = matches,
+            playerCount = playerCount,
             completedMatches = statuses["COMPLETED"] ?: 0, botVictories = victories,
             draws = draws, otherCompletedOutcomes = otherCompleted,
             failedMatches = statuses["FAILED"] ?: 0, truncatedMatches = statuses["TRUNCATED"] ?: 0,
