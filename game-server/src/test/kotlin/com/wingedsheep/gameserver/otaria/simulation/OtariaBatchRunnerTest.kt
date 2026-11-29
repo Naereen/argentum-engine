@@ -266,6 +266,8 @@ class OtariaBatchRunnerTest : FunSpec({
             output.contains("Match progress-test starting: seed=41") shouldBe true
             output.contains("Turn 1 | active=") shouldBe true
             output.contains("library=") shouldBe true
+            Regex("""otaria-ai-\d+ \[(AGGRESSIVE|DEFENSIVE|EXPLORATORY|MIRARI_RUNNER)\] : library=""").containsMatchIn(output) shouldBe true
+            Regex("""otaria-ai-\d+ \[(AGGRESSIVE|DEFENSIVE|EXPLORATORY|MIRARI_RUNNER)\] chose """).containsMatchIn(output) shouldBe true
             output.contains("chose ") shouldBe true
             output.contains("finished: TRUNCATED (ACTION_LIMIT)") shouldBe true
             bytes.reset()

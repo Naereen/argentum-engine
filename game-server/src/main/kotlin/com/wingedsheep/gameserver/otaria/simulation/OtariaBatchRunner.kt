@@ -224,7 +224,8 @@ class OtariaBatchRunner(
                         "actions=${telemetry.actionCount}")
                     if (config.verbose) {
                         snapshots(current).forEach { (id, resources) ->
-                            progress(config, "  $id: library=${resources.librarySize}, hand=${resources.handSize}, " +
+                            val campaignProfile = campaignProfiles[id]?.name?.let { " [$it] " }.orEmpty()
+                            progress(config, "  $id$campaignProfile: library=${resources.librarySize}, hand=${resources.handSize}, " +
                                 "reserve=${resources.reserveCount}, life=${resources.life}, " +
                                 "position=(${resources.position.column},${resources.position.row})")
                         }
@@ -240,7 +241,8 @@ class OtariaBatchRunner(
                     state = advanced.state
                     advanced.events.forEach { event ->
                         if (event is OtariaTurnActionChosenEvent) {
-                            progress(config, "Match $label | Turn ${advanced.state.turnNumber} | ${event.playerId} chose ${event.action}")
+                            val campaignProfile = campaignProfiles[event.playerId]?.name?.let { " [$it]" }.orEmpty()
+                            progress(config, "Match $label | Turn ${advanced.state.turnNumber} | ${event.playerId}$campaignProfile chose ${event.action}")
                         }
                     }
                     current = advanced.state
@@ -268,7 +270,8 @@ class OtariaBatchRunner(
                 state = result.state
                 telemetry.record(current, result, attempted)
                 result.events.filterIsInstance<OtariaTurnActionChosenEvent>().forEach {
-                    progress(config, "Match $label | Turn ${current.turnNumber} | ${it.playerId} chose ${it.action}")
+                    val campaignProfile = campaignProfiles[it.playerId]?.name?.let { profile -> " [$profile]" }.orEmpty()
+                    progress(config, "Match $label | Turn ${current.turnNumber} | ${it.playerId}$campaignProfile chose ${it.action}")
                 }
                 current = result.state
                 if (deadlineExceeded()) timedOut = true
