@@ -32,7 +32,7 @@ class CabalPatriarchScenarioTest : FunSpec({
                 sourceId = patriarch,
                 abilityId = CabalPatriarch.activatedAbilities[0].id,
                 targets = listOf(ChosenTarget.Permanent(target)),
-                costPayment = AdditionalCostPayment(sacrificedPermanents = listOf(sacrifice))
+                costPayment = AdditionalCostPayment(variableCostPermanents = listOf(sacrifice))
             )
         ).outcome shouldBe Outcome.Done
         driver.bothPass()

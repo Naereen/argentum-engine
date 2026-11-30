@@ -19,6 +19,7 @@ class LiquifyScenarioTest : ScenarioTestBase() {
                 .build()
 
             game.castSpell(2, "Grizzly Bears")
+            game.passPriority()
             game.castSpellTargetingStackSpell(1, "Liquify", "Grizzly Bears")
             game.resolveStack()
 

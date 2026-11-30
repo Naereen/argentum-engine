@@ -7,11 +7,7 @@ import com.wingedsheep.sdk.dsl.Targets
 import com.wingedsheep.sdk.dsl.Triggers
 import com.wingedsheep.sdk.dsl.card
 import com.wingedsheep.sdk.model.Rarity
-import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CardSource
-import com.wingedsheep.sdk.scripting.effects.CompositeEffect
-import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
-import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.references.Player
 
 val Hypnox = card("Hypnox") {
@@ -30,19 +26,10 @@ val Hypnox = card("Hypnox") {
         trigger = Triggers.self.enters()
         interveningIf = Conditions.TriggeringEntityWasCastFrom(Zone.HAND)
         target(Targets.Opponent)
-        effect = CompositeEffect(
-            listOf(
-                GatherCardsEffect(
-                    source = CardSource.FromZone(Zone.HAND, Player.TargetOpponent),
-                    storeAs = "hypnoxExiledHand"
-                ),
-                MoveCollectionEffect(
-                    from = "hypnoxExiledHand",
-                    destination = CardDestination.ToZone(Zone.EXILE, Player.TargetOpponent),
-                    linkToSource = true
-                )
-            )
-        )
+        effect = Effects.Pipeline {
+            val hand = gather(CardSource.FromZone(Zone.HAND, Player.TargetOpponent))
+            exile(hand, owner = Player.TargetOpponent, linkToSource = true)
+        }
     }
 
     triggeredAbility {

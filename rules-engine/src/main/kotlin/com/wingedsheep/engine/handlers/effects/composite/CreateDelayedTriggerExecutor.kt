@@ -36,6 +36,8 @@ import com.wingedsheep.sdk.scripting.effects.Gate
 import com.wingedsheep.sdk.scripting.effects.GatedEffect
 import com.wingedsheep.sdk.scripting.effects.GainControlEffect
 import com.wingedsheep.sdk.scripting.effects.GrantKeywordEffect
+import com.wingedsheep.sdk.scripting.effects.GainLifeEffect
+import com.wingedsheep.sdk.scripting.effects.LoseLifeEffect
 import com.wingedsheep.sdk.scripting.effects.TapUntapEffect
 import com.wingedsheep.sdk.scripting.effects.SacrificeTargetEffect
 import com.wingedsheep.sdk.scripting.effects.WarpExileEffect
@@ -577,6 +579,14 @@ class CreateDelayedTriggerExecutor(
         lateBoundTriggering: Boolean,
     ): Effect {
         return when (effect) {
+            is GainLifeEffect -> {
+                val resolvedId = context.resolveTarget(effect.target)
+                if (resolvedId != null) effect.copy(target = EffectTarget.SpecificEntity(resolvedId)) else effect
+            }
+            is LoseLifeEffect -> {
+                val resolvedId = context.resolveTarget(effect.target)
+                if (resolvedId != null) effect.copy(target = EffectTarget.SpecificEntity(resolvedId)) else effect
+            }
             is MoveToZoneEffect -> {
                 val resolvedId = bakedId(effect.target, context)
                 val resolvedController = effect.controllerOverride?.let { co ->

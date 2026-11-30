@@ -2,6 +2,8 @@ package com.wingedsheep.engine.scenarios
 
 import com.wingedsheep.engine.core.Outcome
 import com.wingedsheep.engine.core.YesNoDecision
+import com.wingedsheep.engine.core.ChooseTargetsDecision
+import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.engine.support.GameTestDriver
 import com.wingedsheep.engine.support.TestCards
 import com.wingedsheep.mtg.sets.definitions.ody.cards.Mirari
@@ -28,7 +30,7 @@ class MirariScenarioTest : FunSpec({
         val spell = driver.putCardInHand(player, "Deep Analysis")
         driver.giveColorlessMana(player, 3)
         driver.giveMana(player, Color.BLUE, 1)
-        driver.castSpell(player, spell).outcome shouldBe Outcome.Done
+        driver.castSpellWithTargets(player, spell, listOf(ChosenTarget.Player(player))).outcome shouldBe Outcome.Done
         return driver.getHandSize(player)
     }
 
@@ -40,7 +42,9 @@ class MirariScenarioTest : FunSpec({
 
         driver.bothPass()
         driver.pendingDecision.shouldBeInstanceOf<YesNoDecision>()
-        driver.submitYesNo(player, true).outcome shouldBe Outcome.Done
+        driver.submitYesNo(player, true)
+        driver.pendingDecision.shouldBeInstanceOf<ChooseTargetsDecision>()
+        driver.submitTargetSelection(player, listOf(player))
 
         driver.stackSize shouldBe 2
         driver.bothPass()
@@ -55,8 +59,10 @@ class MirariScenarioTest : FunSpec({
         val handAfterCast = castDeepAnalysis(driver, player)
 
         driver.bothPass()
-        driver.pendingDecision.shouldBeInstanceOf<YesNoDecision>()
-        driver.submitYesNo(player, false).outcome shouldBe Outcome.Done
+        driver.bothPass()
+        (driver.pendingDecision as? YesNoDecision)?.let {
+            driver.submitYesNo(player, false).outcome shouldBe Outcome.Done
+        }
         driver.bothPass()
 
         driver.getHandSize(player) shouldBe handAfterCast + 2

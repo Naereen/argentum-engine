@@ -1347,7 +1347,8 @@
                                 "filter": "creature",
                                 "excludeSelf": false,
                                 "action": "SACRIFICE",
-                                "xMeasure": "COUNT"
+                                "xMeasure": "COUNT",
+                                "maxCount": 1
                             }
                         }
                     ]
@@ -3070,7 +3071,10 @@
                     "creatureTypes": [
                         "Squirrel"
                     ],
-                    "controller": "ControllerOfTriggeringEntity"
+                    "controller": {
+                        "type": "PlayerRef",
+                        "player": "TriggeringPlayer"
+                    }
                 }
             }
         ],

@@ -17,7 +17,10 @@ val CabalPatriarch = card("Cabal Patriarch") {
         "{2}{B}, Exile a creature card from your graveyard: Target creature gets -2/-2 until end of turn."
 
     activatedAbility {
-        cost = Costs.Composite(Costs.Mana("{2}{B}"), Costs.SacrificePermanents(GameObjectFilter.Creature))
+        cost = Costs.Composite(
+            Costs.Mana("{2}{B}"),
+            Costs.SacrificePermanents(GameObjectFilter.Creature, maxCount = 1)
+        )
         val creature = target(TargetFilter.Creature)
         effect = Effects.ModifyStats(-2, -2, creature)
     }

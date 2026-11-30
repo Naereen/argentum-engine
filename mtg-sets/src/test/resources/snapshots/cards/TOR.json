@@ -2844,41 +2844,31 @@
         "VIGILANCE"
     ],
     "script": {
-        "staticAbilities": [
+        "triggeredAbilities": [
             {
-                "type": "ConditionalStaticAbility",
-                "ability": {
-                    "type": "GrantTriggeredAbility",
-                    "ability": {
-                        "id": "Reborn Hero:1",
-                        "trigger": {
-                            "type": "ZoneChangeEvent",
-                            "from": "Battlefield",
-                            "to": "Graveyard"
-                        },
-                        "effect": {
-                            "type": "Gated",
-                            "gate": {
-                                "type": "Gate.MayPay",
-                                "cost": {
-                                    "type": "PayManaCost",
-                                    "cost": "{W}{W}"
-                                }
-                            },
-                            "then": {
-                                "type": "MoveToZone",
-                                "target": "Self",
-                                "destination": "Battlefield",
-                                "fromZone": "Graveyard"
-                            }
+                "id": "Reborn Hero:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "from": "Battlefield",
+                    "to": "Graveyard"
+                },
+                "effect": {
+                    "type": "Gated",
+                    "gate": {
+                        "type": "Gate.MayPay",
+                        "cost": {
+                            "type": "PayManaCost",
+                            "cost": "{W}{W}"
                         }
                     },
-                    "filter": {
-                        "baseFilter": "permanent",
-                        "scope": "Self"
+                    "then": {
+                        "type": "MoveToZone",
+                        "target": "Self",
+                        "destination": "Battlefield",
+                        "fromZone": "Graveyard"
                     }
                 },
-                "condition": {
+                "interveningIf": {
                     "type": "Compare",
                     "left": {
                         "type": "Count",

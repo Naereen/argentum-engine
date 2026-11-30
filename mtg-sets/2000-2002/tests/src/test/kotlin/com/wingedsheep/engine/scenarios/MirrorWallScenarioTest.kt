@@ -21,7 +21,7 @@ class MirrorWallScenarioTest : ScenarioTestBase() {
                 .build()
             val wall = game.findPermanent("Mirror Wall")!!
 
-            game.state.projectedState.cantAttack(wall) shouldBe true
+            game.state.projectedState.hasKeyword(wall, com.wingedsheep.sdk.core.Keyword.DEFENDER) shouldBe true
             game.execute(
                 ActivateAbility(
                     playerId = game.player1Id,

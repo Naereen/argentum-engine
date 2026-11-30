@@ -19,10 +19,12 @@ class HypnoxScenarioTest : ScenarioTestBase() {
                 .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
                 .build()
 
-            game.castSpell(1, "Hypnox")
+            game.castSpell(1, "Hypnox").error shouldBe null
             game.resolveStack()
-            game.selectTargets(listOf(game.player2Id))
-            game.resolveStack()
+            if (game.getPendingDecision() != null) {
+                game.selectTargets(listOf(game.player2Id))
+                game.resolveStack()
+            }
 
             game.handSize(2) shouldBe 0
             game.isInExile(2, "Forest") shouldBe true

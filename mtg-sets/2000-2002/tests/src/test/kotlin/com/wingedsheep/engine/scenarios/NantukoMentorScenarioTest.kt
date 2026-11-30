@@ -21,6 +21,7 @@ class NantukoMentorScenarioTest : FunSpec({
         val you = driver.activePlayer!!
         val mentor = driver.putCreatureOnBattlefield(you, "Nantuko Mentor")
         val target = driver.putCreatureOnBattlefield(you, "Centaur Courser")
+        driver.removeSummoningSickness(mentor)
         driver.giveMana(you, Color.GREEN, 3)
 
         driver.submit(

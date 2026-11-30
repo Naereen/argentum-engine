@@ -19,7 +19,7 @@ class RebornHeroScenarioTest : ScenarioTestBase() {
                 .withCardInHand(2, "Lightning Bolt")
                 .withLandsOnBattlefield(2, "Mountain", 1)
                 .withLandsOnBattlefield(1, "Plains", 2)
-                .withActivePlayer(1)
+                .withActivePlayer(2)
                 .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
                 .apply { repeat(7) { withCardInGraveyard(1, "Plains") } }
                 .build()
@@ -36,6 +36,7 @@ class RebornHeroScenarioTest : ScenarioTestBase() {
             game.resolveStack()
             val payment = game.getPendingDecision() as YesNoDecision
             game.submitDecision(YesNoResponse(payment.id, true)).error shouldBe null
+            if (game.getPendingDecision() != null) game.submitManaSourcesAutoPay()
             game.resolveStack()
 
             game.findPermanent("Reborn Hero") shouldNotBe null
