@@ -353,7 +353,7 @@ internal object OtariaMarkdownReports {
     private fun number(value: Double?): String = value?.let { String.format(Locale.ROOT, "%.3f", it) } ?: "N/A"
     private fun text(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;")
         .replace(">", "&gt;").replace("\\", "\\\\").replace("|", "\\|")
-        .replace("*", "\\*").replace("_", "\\_").replace("`", "\\`")
+        .replace("*", "\\*").replace("`", "\\`")
         .replace("[", "\\[").replace("]", "\\]").replace("\r", "").replace("\n", "<br>")
 
     private fun StringBuilder.code(value: String, language: String) {

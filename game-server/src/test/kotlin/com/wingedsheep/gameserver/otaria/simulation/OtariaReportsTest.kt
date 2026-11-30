@@ -157,6 +157,14 @@ class OtariaReportsTest : FunSpec({
         markdown.contains("Real bot victories only") shouldBe true
     }
 
+    test("Markdown reports preserve underscore identifiers without backslashes") {
+        val statistics = OtariaBatchStatistics("life-zero", "life-zero.jsonl")
+        statistics.add(log().copy(outcome = log().outcome.copy(reason = "LIFE_ZERO")))
+        val markdown = OtariaMarkdownReports.summary(statistics.summarize(), "matches")
+        markdown.contains("| LIFE_ZERO |") shouldBe true
+        markdown.contains("LIFE\\_ZERO") shouldBe false
+    }
+
     test("pooled turns and match mean ratios have different weightings") {
         val statistics = OtariaBatchStatistics("weighted", "weighted.jsonl")
         statistics.add(log(turnActions = listOf(1, 1, 1)))
