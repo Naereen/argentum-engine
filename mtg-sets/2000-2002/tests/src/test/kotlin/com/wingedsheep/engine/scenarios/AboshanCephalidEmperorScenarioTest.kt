@@ -4,8 +4,11 @@ import com.wingedsheep.engine.core.ActivateAbility
 import com.wingedsheep.engine.core.Outcome
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.engine.support.GameTestDriver
-import com.wingedsheep.engine.support.TestCards
+import com.wingedsheep.mtg.sets.definitions.hou.cards.Forest
+import com.wingedsheep.mtg.sets.definitions.hou.cards.Island
+import com.wingedsheep.mtg.sets.definitions.lea.cards.GrizzlyBears
 import com.wingedsheep.mtg.sets.definitions.ody.cards.AboshanCephalidEmperor
+import com.wingedsheep.mtg.sets.definitions.por.cards.WindDrake
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.model.Deck
@@ -17,7 +20,7 @@ class AboshanCephalidEmperorScenarioTest : FunSpec({
 
     fun driver(): GameTestDriver {
         val driver = GameTestDriver()
-        driver.registerCards(TestCards.all + listOf(AboshanCephalidEmperor))
+        driver.registerCards(listOf(AboshanCephalidEmperor, Island, Forest, GrizzlyBears, WindDrake))
         driver.initMirrorMatch(deck = Deck.of("Island" to 40))
         driver.passPriorityUntil(Step.PRECOMBAT_MAIN)
         return driver

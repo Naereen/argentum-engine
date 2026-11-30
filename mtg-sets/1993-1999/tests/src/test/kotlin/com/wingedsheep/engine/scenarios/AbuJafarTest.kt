@@ -50,14 +50,8 @@ class AbuJafarTest : FunSpec({
         val attackingBears = driver.putCreatureOnBattlefield(attacker, "Grizzly Bears")
         driver.removeSummoningSickness(attackingBears)
 
-        // Advance to the attacker's declare-attackers step. The attacker is the non-active
-        // player, so step past the active player's own combat (to their postcombat main)
-        // before seeking the next turn's declare-attackers.
-        driver.passPriorityUntil(Step.DECLARE_ATTACKERS)
-        if (driver.activePlayer != attacker) {
-            driver.passPriorityUntil(Step.POSTCOMBAT_MAIN)
-            driver.passPriorityUntil(Step.DECLARE_ATTACKERS)
-        }
+        // Advance directly to the turn where the intended attacker is active.
+        driver.passPriorityUntil(Step.DECLARE_ATTACKERS, attacker)
 
         driver.declareAttackers(attacker, listOf(attackingBears), defender)
         driver.passPriorityUntil(Step.DECLARE_BLOCKERS)
