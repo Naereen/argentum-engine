@@ -57,7 +57,10 @@
 .chartHeading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .chartHeading h3 { margin: 0; font-size: 16px; }
 .chartHeading button { border: 1px solid #424856; border-radius: 7px; background: #171c27; color: #f0d7a8; padding: 7px 9px; cursor: pointer; }
+.chartToggle { display: flex; align-items: center; gap: 7px; margin: -2px 0 6px; color: #bbc3d2; font-size: 12px; cursor: pointer; }
+.chartToggle input { accent-color: #e3bd78; }
 .chart { min-width: 0; height: 220px; }
+.chartNote { margin: -2px 0 8px; color: #aeb7c6; font-size: 12px; line-height: 1.4; }
 .chartEmpty { min-height: 220px; display: grid; place-items: center; color: #bbc3d2; }
 .matchBrowser { display: grid; grid-template-columns: minmax(220px, .34fr) minmax(0, 1fr); gap: 14px; min-height: 280px; }
 .matchList { min-width: 0; border-right: 1px solid #303646; padding-right: 14px; }

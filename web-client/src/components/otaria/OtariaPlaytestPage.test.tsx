@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { Color } from '@/types'
-import { MatchTimeline, OtariaPlaytestContents, OtariaSimulationPage, OtariaSimulationResults, readOtariaResponse, type OtariaPlaytestOptions } from './OtariaPlaytestPage'
+import {
+  MatchTimeline, OtariaPlaytestContents, OtariaSimulationPage, OtariaSimulationResults,
+  readOtariaResponse, simulationLegacyAnalytics, simulationPerformanceData, type OtariaPlaytestOptions,
+} from './OtariaPlaytestPage'
 import { I18nextProvider } from 'react-i18next'
 import i18n from '@/i18n'
 import type { ReactNode } from 'react'
@@ -48,6 +51,37 @@ function render(overrides: Partial<Parameters<typeof OtariaPlaytestContents>[0]>
 }
 
 describe('Otaria playtest launch panel', () => {
+  it('ranks setup observations by sample size and preserves wins and rates', () => {
+    expect(simulationPerformanceData(
+      { ALPHA: 2, BETA: 5 },
+      { ALPHA: 4, BETA: 10, GAMMA: 2 },
+      2,
+    )).toEqual([
+      { name: 'BETA', wins: 5, appearances: 10, winRate: 50 },
+      { name: 'ALPHA', wins: 2, appearances: 4, winRate: 50 },
+    ])
+  })
+
+  it('derives strategy analytics from old match logs when summary fields are absent', () => {
+    const analytics = simulationLegacyAnalytics([{
+      matchId: 'old-1', timestamp: '2026-11-01', seed: 1, playerCount: 2,
+      status: 'COMPLETED', winnerId: 'ai-1', totalTurns: 20, totalActions: 200,
+      reason: 'LIFE_ZERO', failureType: null, totalResourceChanges: 30,
+      seats: [
+        { playerId: 'ai-1', campaignProfile: 'AGGRESSIVE', startingLocation: 'CABAL_CITY', boosterId: 'J22:Elves' },
+        { playerId: 'ai-2', campaignProfile: 'DEFENSIVE', startingLocation: 'KROSA', boosterId: null },
+      ],
+      campaignActionsByProfile: {
+        AGGRESSIVE: { MOVE: 3, COMBAT: 1 },
+        DEFENSIVE: { PREPARE: 4 },
+      },
+    }])
+    expect(analytics.winsByProfile).toEqual({ AGGRESSIVE: 1 })
+    expect(analytics.appearancesByStartingLocation).toEqual({ CABAL_CITY: 1, KROSA: 1 })
+    expect(analytics.appearancesByBooster).toEqual({ 'J22:Elves': 1, CUSTOM: 1 })
+    expect(analytics.campaignActionsByProfile.DEFENSIVE).toEqual({ PREPARE: 4 })
+  })
+
   it('renders the dedicated simulation-results LAB page', () => {
     const html = renderToStaticMarkup(<I18nextProvider i18n={i18n}><MemoryRouter><OtariaSimulationPage /></MemoryRouter></I18nextProvider>)
     expect(html).toContain('Simulation results')
