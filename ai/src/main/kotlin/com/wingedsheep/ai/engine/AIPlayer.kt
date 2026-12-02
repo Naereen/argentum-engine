@@ -57,6 +57,7 @@ class AIPlayer(
      * the unseen cards removal patience reads. Empty unless a caller teaches it ([learnOpponentDecklist]).
      */
     val opponentKnowledge: OpponentKnowledge? = null,
+    private val cardRegistry: CardRegistry? = null,
 ) {
     /**
      * Tell this AI [opponentId]'s registered decklist (card name → copies). Live games hand the AI
@@ -170,7 +171,21 @@ class AIPlayer(
                                 attackAction.attackTargetsFor(attacker).firstOrNull()?.let { attacker to it }
                             }.toMap()
                         } else emptyMap()
-                        DeclareAttackers(playerId, attackerMap)
+                        if (attackAction == null) {
+                            DeclareAttackers(playerId, attackerMap)
+                        } else {
+                            val repaired = AttackRequirementRepair.repair(
+                                current,
+                                cardRegistry,
+                                playerId,
+                                attackerMap,
+                                attackAction.validAttackers.orEmpty(),
+                                mandatory.toSet(),
+                            ) { attacker, defender ->
+                                defender in attackAction.attackTargetsFor(attacker)
+                            }
+                            DeclareAttackers(playerId, repaired)
+                        }
                     }
                     current.step == Step.DECLARE_BLOCKERS && !current.isActiveTurnFor(playerId) -> {
                         // Include mandatory blockers to avoid rejection
@@ -375,6 +390,7 @@ class AIPlayer(
             return AIPlayer(
                 playerId = playerId,
                 simulator = simulator,
+                cardRegistry = cardRegistry,
                 evaluator = evaluator,
                 strategist = Strategist(
                     simulator, evaluator,

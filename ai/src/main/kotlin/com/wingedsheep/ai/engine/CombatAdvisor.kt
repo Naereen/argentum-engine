@@ -21,6 +21,7 @@ import com.wingedsheep.engine.mechanics.combat.rules.defaultBlockEvasionRules
 import com.wingedsheep.engine.mechanics.layers.Layer
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.registry.CardRegistry
+import com.wingedsheep.engine.mechanics.combat.OpponentsMustAttackYouRequirement
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.DamageComponent
 import com.wingedsheep.engine.state.components.battlefield.TappedComponent
@@ -475,9 +476,16 @@ class CombatAdvisor(
     ): Map<EntityId, EntityId> {
         if (state.step != Step.DECLARE_ATTACKERS || proposed.isEmpty()) return proposed
         val candidate = proposed.toMutableMap()
+        val requiredPlayers = AttackRequirementRepair.requiredPlayers(state, cardRegistry, playerId)
+        val projected = state.projectedState
+        val protectedAttackerIds = mandatoryAttackerIds + candidate.filter { (_, defender) ->
+            requiredPlayers.any { required ->
+                OpponentsMustAttackYouRequirement.isAttackOn(state, projected, defender, required)
+            }
+        }.keys
         while (simulator.simulate(state, DeclareAttackers(playerId, candidate)) is SimulationResult.Illegal) {
             val removable = candidate.keys
-                .filterNot { it in mandatoryAttackerIds }
+                .filterNot { it in protectedAttackerIds }
                 .minByOrNull { CombatMath.creatureValue(state, state.projectedState, it) }
                 ?: return candidate
             candidate.remove(removable)
