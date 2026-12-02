@@ -138,6 +138,13 @@ class OtariaReportsTest : FunSpec({
         summary.winsByProfile shouldBe mapOf("EXPLORATORY" to 1)
         summary.appearancesByProfile shouldBe mapOf("EXPLORATORY" to 5)
         summary.matchCountsByProfileComposition shouldBe mapOf("EXPLORATORY" to 5)
+        summary.campaignActionsByProfile shouldBe mapOf(
+            "EXPLORATORY" to mapOf("PREPARE" to 5),
+        )
+        summary.winsByStartingLocation shouldBe mapOf("CABAL_CITY" to 1)
+        summary.appearancesByStartingLocation shouldBe mapOf("CABAL_CITY" to 5)
+        summary.winsByBooster shouldBe mapOf("Test pack" to 1)
+        summary.appearancesByBooster shouldBe mapOf("Test pack" to 5)
         summary.decisionsByType shouldBe mapOf("MIRARI_DISCOVERED" to 1)
         summary.allMatches.actionsPerMatch.count shouldBe 5
         summary.allMatches.actionsPerMatch.mean shouldBe 1.8

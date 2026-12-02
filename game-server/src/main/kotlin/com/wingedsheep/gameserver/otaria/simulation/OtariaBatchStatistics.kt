@@ -91,6 +91,11 @@ data class OtariaBatchSummary(
     val winsByProfile: Map<String, Int> = emptyMap(),
     val appearancesByProfile: Map<String, Int> = emptyMap(),
     val matchCountsByProfileComposition: Map<String, Int> = emptyMap(),
+    val campaignActionsByProfile: Map<String, Map<String, Int>> = emptyMap(),
+    val winsByStartingLocation: Map<String, Int> = emptyMap(),
+    val appearancesByStartingLocation: Map<String, Int> = emptyMap(),
+    val winsByBooster: Map<String, Int> = emptyMap(),
+    val appearancesByBooster: Map<String, Int> = emptyMap(),
     val deckOutStatistics: OtariaDeckOutStatistics =
         OtariaDeckOutStatistics(0, null, null, null, 0, 0, emptyMap(), emptyMap()),
     val deckOutLosses: List<OtariaDeckOutLossSummary> = emptyList(),
@@ -139,6 +144,11 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     private val winsByProfile = sortedMapOf<String, Int>()
     private val appearancesByProfile = sortedMapOf<String, Int>()
     private val compositions = sortedMapOf<String, Int>()
+    private val campaignActionsByProfile = sortedMapOf<String, MutableMap<String, Int>>()
+    private val winsByStartingLocation = sortedMapOf<String, Int>()
+    private val appearancesByStartingLocation = sortedMapOf<String, Int>()
+    private val winsByBooster = sortedMapOf<String, Int>()
+    private val appearancesByBooster = sortedMapOf<String, Int>()
     private val deckOutLosses = mutableListOf<OtariaDeckOutLossSummary>()
     private val deckOutLossesByProfile = sortedMapOf<String, Int>()
     private val deckOutLossesByController = sortedMapOf<String, Int>()
@@ -172,6 +182,12 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             val profile = seat.campaignProfile.name
             appearancesByProfile[profile] = (appearancesByProfile[profile] ?: 0) + 1
             winsByProfile.putIfAbsent(profile, 0)
+            val location = seat.startingLocation.name
+            val booster = seat.boosterId ?: "CUSTOM"
+            appearancesByStartingLocation[location] = (appearancesByStartingLocation[location] ?: 0) + 1
+            appearancesByBooster[booster] = (appearancesByBooster[booster] ?: 0) + 1
+            winsByStartingLocation.putIfAbsent(location, 0)
+            winsByBooster.putIfAbsent(booster, 0)
         }
         log.metadata.seats.forEach { wins.putIfAbsent(it.playerId.value, 0) }
         if (outcome.status == "COMPLETED") {
@@ -184,6 +200,12 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
                         val profile = it.name
                         winsByProfile[profile] = (winsByProfile[profile] ?: 0) + 1
                     }
+                    log.metadata.seats.firstOrNull { it.playerId == outcome.winnerId }?.let { seat ->
+                        val location = seat.startingLocation.name
+                        val booster = seat.boosterId ?: "CUSTOM"
+                        winsByStartingLocation[location] = (winsByStartingLocation[location] ?: 0) + 1
+                        winsByBooster[booster] = (winsByBooster[booster] ?: 0) + 1
+                    }
                     victoriesByReason[outcome.reason] =
                         (victoriesByReason[outcome.reason] ?: 0) + 1
                     victorious.add(log)
@@ -192,6 +214,15 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             }
         }
         log.turns.forEach { turn ->
+            turn.chosenActions.forEach { choice ->
+                val profile = turn.campaignProfiles[choice.playerId]
+                    ?: log.metadata.seats.firstOrNull { it.playerId == choice.playerId }?.campaignProfile
+                if (profile != null) {
+                    val counts = campaignActionsByProfile.getOrPut(profile.name) { sortedMapOf() }
+                    val action = choice.action.name
+                    counts[action] = (counts[action] ?: 0) + 1
+                }
+            }
             turn.steps.forEach { step ->
                 step.decisions.forEach { decisions[it.type] = (decisions[it.type] ?: 0) + 1 }
                 val actionName = step.action::class.simpleName ?: step.action.javaClass.simpleName
@@ -265,6 +296,11 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             winsByProfile = winsByProfile.toMap(),
             appearancesByProfile = appearancesByProfile.toMap(),
             matchCountsByProfileComposition = compositions.toMap(),
+            campaignActionsByProfile = campaignActionsByProfile.mapValues { it.value.toMap() },
+            winsByStartingLocation = winsByStartingLocation.toMap(),
+            appearancesByStartingLocation = appearancesByStartingLocation.toMap(),
+            winsByBooster = winsByBooster.toMap(),
+            appearancesByBooster = appearancesByBooster.toMap(),
             deckOutStatistics = deckOutStatistics,
             deckOutLosses = deckOutLosses.toList(),
             victoriesByReason = victoriesByReason.toMap(),

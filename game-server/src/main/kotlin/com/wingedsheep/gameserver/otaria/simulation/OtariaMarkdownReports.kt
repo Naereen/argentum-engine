@@ -228,6 +228,21 @@ internal object OtariaMarkdownReports {
             appendLine("| ${text(composition)} | $matches |")
         }
         appendLine()
+        appendLine("## Primary campaign actions by profile")
+        appendLine()
+        appendLine("| Profile | Move | Explore | Prepare | Combat |")
+        appendLine("|---------|-----:|--------:|--------:|-------:|")
+        OtariaCampaignProfile.entries.forEach { profile ->
+            val actions = summary.campaignActionsByProfile[profile.name].orEmpty()
+            appendLine(
+                "| ${text(profile.name)} | ${actions["MOVE"] ?: 0} | ${actions["EXPLORE"] ?: 0} | " +
+                    "${actions["PREPARE"] ?: 0} | ${actions["COMBAT"] ?: 0} |",
+            )
+        }
+        appendLine()
+        performance("Starting location performance", summary.winsByStartingLocation,
+            summary.appearancesByStartingLocation)
+        performance("Starting booster performance", summary.winsByBooster, summary.appearancesByBooster)
         appendLine("## Victory reasons")
         appendLine()
         appendLine("| Victory reason | Wins |")
@@ -301,6 +316,20 @@ internal object OtariaMarkdownReports {
         appendLine("|-------------|-------|")
         counts.forEach { (key, count) -> appendLine("| ${words(key)} | $count |") }
         if (counts.isEmpty()) appendLine("\nNone recorded.")
+        appendLine()
+    }
+
+    private fun StringBuilder.performance(title: String, wins: Map<String, Int>, appearances: Map<String, Int>) {
+        appendLine("## $title")
+        appendLine()
+        appendLine("| Setup | Wins | Appearances | Win rate |")
+        appendLine("|-------|-----:|------------:|---------:|")
+        appearances.forEach { (name, count) ->
+            val winCount = wins[name] ?: 0
+            val rate = if (count == 0) 0.0 else winCount.toDouble() * 100.0 / count
+            appendLine("| ${text(name)} | $winCount | $count | ${String.format(Locale.US, "%.1f%%", rate)} |")
+        }
+        if (appearances.isEmpty()) appendLine("\nNo setup observations recorded.")
         appendLine()
     }
 

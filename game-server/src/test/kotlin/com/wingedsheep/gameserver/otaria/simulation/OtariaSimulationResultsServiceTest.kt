@@ -52,6 +52,15 @@ class OtariaSimulationResultsServiceTest : FunSpec({
         matches.shouldHaveSize(1)
         matches.single().matchId shouldBe "batch-id-match-1"
         matches.single().status shouldBe "COMPLETED"
+        matches.single().seats.single().apply {
+            playerId shouldBe "otaria-ai-1"
+            campaignProfile shouldBe "EXPLORATORY"
+            startingLocation shouldBe "CABAL_CITY"
+            boosterId shouldBe "J22:Elves"
+        }
+        matches.single().campaignActionsByProfile shouldBe mapOf(
+            "EXPLORATORY" to mapOf("EXPLORE" to 1),
+        )
 
         val detail = service.match(batchId, "batch-id-match-1")
         detail.turns.shouldHaveSize(1)

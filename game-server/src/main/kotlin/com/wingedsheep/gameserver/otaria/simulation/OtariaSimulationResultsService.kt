@@ -17,6 +17,14 @@ data class OtariaSimulationBatchItem(
 )
 
 @Serializable
+data class OtariaSimulationSeatSummary(
+    val playerId: String,
+    val campaignProfile: String,
+    val startingLocation: String,
+    val boosterId: String?,
+)
+
+@Serializable
 data class OtariaSimulationMatchSummary(
     val matchId: String,
     val timestamp: String,
@@ -29,6 +37,8 @@ data class OtariaSimulationMatchSummary(
     val reason: String,
     val failureType: String?,
     val totalResourceChanges: Int = 0,
+    val seats: List<OtariaSimulationSeatSummary> = emptyList(),
+    val campaignActionsByProfile: Map<String, Map<String, Int>> = emptyMap(),
 )
 
 class OtariaSimulationResultsService(
@@ -107,6 +117,18 @@ class OtariaSimulationResultsService(
             ?: throw IllegalArgumentException("Unknown Otaria simulation batch")
         return Files.readAllLines(path).filter(String::isNotBlank).map { line ->
             val log = OtariaBatchRunner.json.decodeFromString<OtariaMatchLog>(line)
+            val actionsByProfile = sortedMapOf<String, MutableMap<String, Int>>()
+            log.turns.forEach { turn ->
+                turn.chosenActions.forEach { choice ->
+                    val profile = turn.campaignProfiles[choice.playerId]
+                        ?: log.metadata.seats.firstOrNull { it.playerId == choice.playerId }?.campaignProfile
+                    if (profile != null) {
+                        val counts = actionsByProfile.getOrPut(profile.name) { sortedMapOf() }
+                        val action = choice.action.name
+                        counts[action] = (counts[action] ?: 0) + 1
+                    }
+                }
+            }
             OtariaSimulationMatchSummary(
                 matchId = log.metadata.matchId,
                 timestamp = log.metadata.timestamp,
@@ -125,6 +147,15 @@ class OtariaSimulationResultsService(
                         }
                     }
                 },
+                seats = log.metadata.seats.map {
+                    OtariaSimulationSeatSummary(
+                        it.playerId.value,
+                        it.campaignProfile.name,
+                        it.startingLocation.name,
+                        it.boosterId,
+                    )
+                },
+                campaignActionsByProfile = actionsByProfile.mapValues { it.value.toMap() },
             )
         }
     }
