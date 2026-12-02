@@ -10,7 +10,11 @@ import com.wingedsheep.sdk.core.Step
 internal object OtariaTurnPolicy {
     fun nextStep(state: GameState, step: Step): Step {
         val turn = state.otaria?.turn
-        if (turn == null || turn.playerId != state.activePlayerId || turn.turnNumber != state.turnNumber) {
+        if (turn == null ||
+            turn.playerId != state.activePlayerId ||
+            turn.playerId !in state.activePlayers ||
+            turn.turnNumber != state.turnNumber
+        ) {
             return step.next()
         }
         return when (step) {

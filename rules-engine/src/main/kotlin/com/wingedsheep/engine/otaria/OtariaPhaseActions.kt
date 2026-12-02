@@ -29,7 +29,11 @@ internal class OtariaPhaseActions(
     fun begin(state: GameState, playerId: EntityId): ExecutionResult {
         val mode = state.otaria ?: return ExecutionResult.error(state, "This is not an Otaria game")
         val turn = mode.turn ?: return ExecutionResult.error(state, "No Otaria action was chosen for this turn")
-        if (state.activePlayerId != playerId || turn.playerId != playerId || turn.turnNumber != state.turnNumber) {
+        if (state.activePlayerId != playerId ||
+            playerId !in state.activePlayers ||
+            turn.playerId != playerId ||
+            turn.turnNumber != state.turnNumber
+        ) {
             return ExecutionResult.error(state, "The Otaria turn action does not belong to the active player")
         }
         return when (state.step) {
@@ -50,6 +54,9 @@ internal class OtariaPhaseActions(
     }
 
     private fun beginMovement(state: GameState, playerId: EntityId): ExecutionResult {
+        if (playerId !in state.activePlayers) {
+            return ExecutionResult.error(state, "A lost player cannot move")
+        }
         val player = state.otaria?.players?.get(playerId)
             ?: return ExecutionResult.error(state, "The player is not on the Otaria board")
         if (player.position !in OtariaBoard.tiles) return ExecutionResult.error(state, "The player is not on the Otaria map")
@@ -410,7 +417,11 @@ internal class OtariaPhaseActions(
         action: OtariaTurnAction,
     ): ExecutionResult? {
         val turn = state.otaria?.turn
-        return if (state.step != step || state.activePlayerId != playerId || turn == null || turn.playerId != playerId ||
+        return if (state.step != step ||
+            state.activePlayerId != playerId ||
+            playerId !in state.activePlayers ||
+            turn == null ||
+            turn.playerId != playerId ||
             turn.turnNumber != state.turnNumber ||
             (turn.action != action && !(action == OtariaTurnAction.MOVE && turn.encounterAction == action)) ||
             (action == OtariaTurnAction.MOVE && !turn.movementAllowed) ||

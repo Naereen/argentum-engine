@@ -17,6 +17,8 @@ import com.wingedsheep.engine.state.components.battlefield.TappedComponent
 import com.wingedsheep.engine.state.components.identity.LifeTotalComponent
 import com.wingedsheep.engine.state.components.identity.PlayerComponent
 import com.wingedsheep.engine.state.components.player.ManaPoolComponent
+import com.wingedsheep.engine.state.components.player.LossReason
+import com.wingedsheep.engine.state.components.player.PlayerLostComponent
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.Subtype
@@ -103,7 +105,16 @@ class OtariaTurnPolicyTest : FunSpec({
         val regular = game().copy(otaria = null)
         val stale = game(oldTurn).copy(turnNumber = 2)
         val otherPlayer = game(oldTurn).copy(activePlayerId = players[1])
-        for (state in listOf(regular, stale, otherPlayer)) {
+        val lost = game(oldTurn).withEntity(
+            active,
+            ComponentContainer.of(
+                PlayerComponent(active.value, 15),
+                LifeTotalComponent(15),
+                ManaPoolComponent(),
+                PlayerLostComponent(LossReason.EMPTY_LIBRARY),
+            ),
+        )
+        for (state in listOf(regular, stale, otherPlayer, lost)) {
             OtariaTurnPolicy.nextStep(state, Step.UPKEEP) shouldBe Step.DRAW
             OtariaTurnPolicy.nextStep(state, Step.PRECOMBAT_MAIN) shouldBe Step.BEGIN_COMBAT
         }

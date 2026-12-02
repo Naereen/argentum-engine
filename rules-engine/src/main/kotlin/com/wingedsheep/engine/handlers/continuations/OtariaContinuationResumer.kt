@@ -121,7 +121,10 @@ internal class OtariaContinuationResumer(private val services: EngineServices) :
                 ?: return@resumer ExecutionResult.error(state, "Invalid Otaria turn action")
             val mode = state.otaria
                 ?: return@resumer ExecutionResult.error(state, "This is not an Otaria game")
-            if (state.activePlayerId != continuation.playerId || continuation.playerId !in mode.players) {
+            if (state.activePlayerId != continuation.playerId ||
+                continuation.playerId !in state.activePlayers ||
+                continuation.playerId !in mode.players
+            ) {
                 return@resumer ExecutionResult.error(state, "Only the active Otaria player can choose an action")
             }
             val chosen = state.copy(otaria = mode.copy(
