@@ -65,9 +65,6 @@ object OtariaBoard {
         val result = buildMap {
             columns.forEachIndexed { column, terrain ->
                 terrain.forEachIndexed { row, symbol ->
-                    if (column == 0 || column == columns.lastIndex || row == 0 || row == terrain.lastIndex) {
-                        if (Color.fromSymbol(symbol) == Color.BLUE) return@forEachIndexed
-                    }
                     val position = OtariaPosition(column, row)
                     val color = checkNotNull(Color.fromSymbol(symbol)) { "Unknown terrain: $symbol" }
                     put(position, OtariaTile(position, color, locations[position]))
