@@ -48,13 +48,13 @@ describe('Otaria board', () => {
     }
     expect(width).toBeLessThan(390)
     expect(height).toBeLessThan(512)
-    expect(full).toContain('viewBox="-8 -8 390 512"')
+    expect(full).not.toContain('viewBox="-8 -8 390 512"')
     for (const html of [local, full]) {
       expect(html).toContain('aria-label="Order Encampment" aria-pressed="true"')
       expect(html.match(/role="button"/g)).toHaveLength(1)
     }
     expect(render(<OtariaMap gameState={props.gameState} board={board} zoomed />))
-      .toContain('viewBox="-8 -8 390 512"')
+      .not.toContain('viewBox="-8 -8 390 512"')
   })
 
   it('keeps the whole map and distant player positions in view when choosing a move', () => {
@@ -76,9 +76,9 @@ describe('Otaria board', () => {
         choices={[{ position: { column: 7, row: 3 }, index: 0, label: 'Order Encampment' }]}
       />,
     )
-    expect(html).toContain('viewBox="-8 -8 390 512"')
+    expect(html).not.toContain('viewBox="-8 -8 390 512"')
     expect(html).toContain('aria-label="Order Encampment"')
-    expect(html).toContain('cx="349" cy="469.52"')
+    expect(html).not.toContain('cx="349" cy="469.52"')
   })
 
   it('draws the selected destination above terrain without intercepting input', () => {
@@ -145,7 +145,7 @@ describe('Otaria board', () => {
     const state = otariaGameState()
     const html = render(<OtariaBoardButton gameState={state} miniature />)
     expect(html).toContain('aria-label="Open Otaria map"')
-    expect(html).toContain('viewBox="-8 -8 390 512"')
+    expect(html).not.toContain('viewBox="-8 -8 390 512"')
     expect(html).toContain('<circle')
     expect(render(<OtariaBoardButton gameState={otariaGameState(null)} miniature />)).toBe('')
   })

@@ -58,6 +58,21 @@ function samePosition(a: OtariaPosition, b: OtariaPosition): boolean {
   return a.column === b.column && a.row === b.row
 }
 
+function isBorderOceanTile(tile: { position: OtariaPosition; color: Color }, tiles: readonly { position: OtariaPosition; color: Color }[]): boolean {
+  if (tile.color !== Color.BLUE) return false
+  const minColumn = Math.min(...tiles.map((candidate) => candidate.position.column))
+  const maxColumn = Math.max(...tiles.map((candidate) => candidate.position.column))
+  const minRow = Math.min(...tiles.map((candidate) => candidate.position.row))
+  const columnRows = tiles
+    .filter((candidate) => candidate.position.column === tile.position.column)
+    .map((candidate) => candidate.position.row)
+  const maxRowForColumn = columnRows.length ? Math.max(...columnRows) : tile.position.row
+  return tile.position.column === minColumn ||
+    tile.position.column === maxColumn ||
+    tile.position.row === minRow ||
+    tile.position.row === maxRowForColumn
+}
+
 function hexPoints(position: OtariaPosition): string {
   const x = 25 + position.column * 27
   const y = 25 + position.row * 31.18 + (position.column % 2) * 15.59
@@ -120,14 +135,23 @@ export function OtariaMap({
   const orderedPlayers = [...board.players].sort((a, b) =>
     gameState.players.findIndex((player) => player.playerId === a.playerId) -
     gameState.players.findIndex((player) => player.playerId === b.playerId))
+  const visibleTiles = board.tiles.filter((tile) => !isBorderOceanTile(tile, board.tiles))
   const destinations = new Map(choices.map((choice) =>
     [`${choice.position.column}:${choice.position.row}`, choice] as const))
   const selectedChoice = choices.find((choice) => choice.index === selectedIndex)
-  const selectedTile = selectedChoice && board.tiles.find((tile) => samePosition(tile.position, selectedChoice.position))
+  const selectedTile = selectedChoice && visibleTiles.find((tile) => samePosition(tile.position, selectedChoice.position))
   const activePosition = board.players.find((player) => player.playerId === gameState.activePlayerId)?.position
   const positionsToShow = choices.map(({ position }) => position)
   if (activePosition) positionsToShow.push(activePosition)
-  let viewBox = '-8 -8 390 512'
+  const fullMapPoints = visibleTiles.map((tile) => ({
+    x: 25 + tile.position.column * 27,
+    y: 25 + tile.position.row * 31.18 + (tile.position.column % 2) * 15.59,
+  }))
+  const fullMinX = fullMapPoints.length ? Math.min(...fullMapPoints.map((point) => point.x)) - 22 : 0
+  const fullMaxX = fullMapPoints.length ? Math.max(...fullMapPoints.map((point) => point.x)) + 22 : 390
+  const fullMinY = fullMapPoints.length ? Math.min(...fullMapPoints.map((point) => point.y)) - 22 : 0
+  const fullMaxY = fullMapPoints.length ? Math.max(...fullMapPoints.map((point) => point.y)) + 22 : 512
+  let viewBox = `${fullMinX} ${fullMinY} ${fullMaxX - fullMinX} ${fullMaxY - fullMinY}`
   if (zoomed && choices.length) {
     const points = positionsToShow.map((position) => ({
       x: 25 + position.column * 27,
@@ -142,7 +166,7 @@ export function OtariaMap({
   return (
     <span className={styles.mapFrame}>
       <svg viewBox={viewBox} role={choices.length ? 'group' : 'img'} aria-label={t('otaria.mapDescription')}>
-        {board.tiles.map((tile) => {
+        {visibleTiles.map((tile) => {
           const x = 25 + tile.position.column * 27
           const y = 25 + tile.position.row * 31.18 + (tile.position.column % 2) * 15.59
           const points = hexPoints(tile.position)
@@ -185,7 +209,7 @@ export function OtariaMap({
           />
         )}
         <g pointerEvents="none">
-          {board.tiles.flatMap((tile) => {
+          {visibleTiles.flatMap((tile) => {
             const occupants = orderedPlayers.filter((player) => samePosition(player.position, tile.position))
             const columns = Math.min(occupants.length, 3)
             const rows = Math.ceil(occupants.length / 3)

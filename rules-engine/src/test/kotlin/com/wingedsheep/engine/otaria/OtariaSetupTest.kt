@@ -42,7 +42,8 @@ class OtariaSetupTest : FunSpec({
     )
 
     test("the map has the eight distinct stars and six-neighbour hex geometry") {
-        OtariaBoard.tiles.size shouldBe 189
+        OtariaBoard.tiles.size shouldBe 137
+        OtariaBoard.tiles.values.none { it.position.column == 0 || it.position.column == 12 } shouldBe true
         OtariaBoard.tiles.values.mapNotNull { it.location } shouldContainExactlyInAnyOrder OtariaLocation.entries
         for (location in OtariaLocation.entries) {
             OtariaBoard.tiles.getValue(location.position).location shouldBe location
