@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Color } from '@/types'
 import {
   MatchTimeline, OtariaPlaytestContents, OtariaSimulationPage, OtariaSimulationResults,
-  readOtariaResponse, simulationLegacyAnalytics, simulationPerformanceData, type OtariaPlaytestOptions,
+  formatSimulationPercent, readOtariaResponse, simulationLegacyAnalytics,
+  simulationPerformanceData, type OtariaPlaytestOptions,
 } from './OtariaPlaytestPage'
 import { I18nextProvider } from 'react-i18next'
 import i18n from '@/i18n'
@@ -51,6 +52,14 @@ function render(overrides: Partial<Parameters<typeof OtariaPlaytestContents>[0]>
 }
 
 describe('Otaria playtest launch panel', () => {
+  it.each([
+    [100.0000000000001, '100%'],
+    [33.3333333333, '33.33%'],
+    [12.345, '12.34%'],
+  ])('formats percentage labels with at most two decimals: %s', (value, expected) => {
+    expect(formatSimulationPercent(value).replace(',', '.')).toBe(expected)
+  })
+
   it('ranks setup observations by sample size and preserves wins and rates', () => {
     expect(simulationPerformanceData(
       { ALPHA: 2, BETA: 5 },
@@ -79,6 +88,10 @@ describe('Otaria playtest launch panel', () => {
     expect(analytics.winsByProfile).toEqual({ AGGRESSIVE: 1 })
     expect(analytics.appearancesByStartingLocation).toEqual({ CABAL_CITY: 1, KROSA: 1 })
     expect(analytics.appearancesByBooster).toEqual({ 'J22:Elves': 1, CUSTOM: 1 })
+    expect(analytics.matchCountsByProfileComposition).toEqual({ 'AGGRESSIVE+DEFENSIVE': 1 })
+    expect(analytics.winsByProfileComposition).toEqual({
+      'AGGRESSIVE+DEFENSIVE': { AGGRESSIVE: 1 },
+    })
     expect(analytics.campaignActionsByProfile.DEFENSIVE).toEqual({ PREPARE: 4 })
   })
 

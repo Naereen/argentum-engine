@@ -91,6 +91,7 @@ data class OtariaBatchSummary(
     val winsByProfile: Map<String, Int> = emptyMap(),
     val appearancesByProfile: Map<String, Int> = emptyMap(),
     val matchCountsByProfileComposition: Map<String, Int> = emptyMap(),
+    val winsByProfileComposition: Map<String, Map<String, Int>> = emptyMap(),
     val campaignActionsByProfile: Map<String, Map<String, Int>> = emptyMap(),
     val winsByStartingLocation: Map<String, Int> = emptyMap(),
     val appearancesByStartingLocation: Map<String, Int> = emptyMap(),
@@ -144,6 +145,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
     private val winsByProfile = sortedMapOf<String, Int>()
     private val appearancesByProfile = sortedMapOf<String, Int>()
     private val compositions = sortedMapOf<String, Int>()
+    private val winsByProfileComposition = sortedMapOf<String, MutableMap<String, Int>>()
     private val campaignActionsByProfile = sortedMapOf<String, MutableMap<String, Int>>()
     private val winsByStartingLocation = sortedMapOf<String, Int>()
     private val appearancesByStartingLocation = sortedMapOf<String, Int>()
@@ -199,6 +201,8 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
                     log.metadata.seats.firstOrNull { it.playerId == outcome.winnerId }?.campaignProfile?.let {
                         val profile = it.name
                         winsByProfile[profile] = (winsByProfile[profile] ?: 0) + 1
+                        val profileWins = winsByProfileComposition.getOrPut(composition) { sortedMapOf() }
+                        profileWins[profile] = (profileWins[profile] ?: 0) + 1
                     }
                     log.metadata.seats.firstOrNull { it.playerId == outcome.winnerId }?.let { seat ->
                         val location = seat.startingLocation.name
@@ -296,6 +300,7 @@ internal class OtariaBatchStatistics(private val batchId: String, private val js
             winsByProfile = winsByProfile.toMap(),
             appearancesByProfile = appearancesByProfile.toMap(),
             matchCountsByProfileComposition = compositions.toMap(),
+            winsByProfileComposition = winsByProfileComposition.mapValues { it.value.toMap() },
             campaignActionsByProfile = campaignActionsByProfile.mapValues { it.value.toMap() },
             winsByStartingLocation = winsByStartingLocation.toMap(),
             appearancesByStartingLocation = appearancesByStartingLocation.toMap(),

@@ -181,13 +181,15 @@ the repository working directory and a `game-server` process working directory. 
 `just otaria-simulate` to another repository-relative directory to keep it under the same discovery
 path, or run the server and simulation CLI from the repository root for the simplest setup.
 
-The `/otaria/simulations` DEV laboratory visualizes batch completion quality, turns versus accepted
-actions, match duration, resource changes, outcome and death reasons, engine actions, primary
-campaign-action mix, profile win rates, and win rates by starting location and Jumpstart booster.
+The `/otaria/simulations` DEV laboratory visualizes completion rate and simulation throughput, batch
+completion quality, turns versus accepted actions, match-duration medians, resource and campaign-
+decision changes, outcome and death reasons, engine actions, primary campaign-action mix, profile win
+rates, winner profiles by table composition, and win rates by starting location and Jumpstart booster.
 Setup/profile rates show both wins and appearances in tooltips: they are descriptive comparisons and
-can be confounded by the randomly sampled profile, opponents and seats. The booster chart intentionally
-shows the most-sampled setups so rare boosters are not mistaken for strong results. Every chart can
-be exported as a PNG with its title and batch context.
+can be confounded by the randomly sampled profile, opponents and seats. The composition chart keeps
+failed/truncated matches in a "no win" segment instead of presenting only resolved games. The booster
+chart intentionally shows the most-sampled setups so rare boosters are not mistaken for strong
+results. Every chart can be exported as a PNG with its title and batch context.
 
 Match-list payloads include compact seat and campaign-action aggregates. Consequently, the new
 profile/setup charts can be reconstructed from older JSONL batches whose summary JSON predates these
@@ -202,7 +204,8 @@ fields; rerunning a lengthy simulation is not required.
   A bot seat is not a stable deck or profile across randomized matches; these counts are not a
   causal comparison of AI strategies.
 - Aggregates primary campaign actions, wins and appearances by AI profile, starting location and
-  starting booster. Rates use seat appearances as the denominator and remain descriptive, not causal.
+  starting booster, plus winning-profile counts for each sampled profile composition. Rates use seat
+  or match appearances as the denominator and remain descriptive, not causal.
 - Reports **N, minimum, maximum, mean, median, population variance (stdVar), and population standard
   deviation** for:
   - recorded engine turns per match;

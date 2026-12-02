@@ -138,6 +138,9 @@ class OtariaReportsTest : FunSpec({
         summary.winsByProfile shouldBe mapOf("EXPLORATORY" to 1)
         summary.appearancesByProfile shouldBe mapOf("EXPLORATORY" to 5)
         summary.matchCountsByProfileComposition shouldBe mapOf("EXPLORATORY" to 5)
+        summary.winsByProfileComposition shouldBe mapOf(
+            "EXPLORATORY" to mapOf("EXPLORATORY" to 1),
+        )
         summary.campaignActionsByProfile shouldBe mapOf(
             "EXPLORATORY" to mapOf("PREPARE" to 5),
         )

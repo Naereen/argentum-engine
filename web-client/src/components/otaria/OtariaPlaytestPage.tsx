@@ -96,12 +96,21 @@ interface OtariaSimulationBatch {
     winsByProfile: Record<string, number>
     appearancesByProfile: Record<string, number>
     matchCountsByProfileComposition: Record<string, number>
+    winsByProfileComposition: Record<string, Record<string, number>>
     campaignActionsByProfile: Record<string, Record<string, number>>
     winsByStartingLocation: Record<string, number>
     appearancesByStartingLocation: Record<string, number>
     winsByBooster: Record<string, number>
     appearancesByBooster: Record<string, number>
     victoriesByReason: Record<string, number>
+    allMatches: {
+      turnsPerMatch: { median: number | null }
+      actionsPerMatch: { median: number | null }
+    }
+    victoriousMatches: {
+      turnsPerMatch: { median: number | null }
+      actionsPerMatch: { median: number | null }
+    }
     deckOutStatistics: {
       count: number
       averageReserveCount: number | null
@@ -300,6 +309,23 @@ export function simulationPerformanceData(
     .slice(0, limit)
 }
 
+export function formatSimulationNumber(value: unknown): string {
+  const candidate = Array.isArray(value) ? value[0] : value
+  const numeric = typeof candidate === 'number' || typeof candidate === 'string'
+    ? Number(candidate)
+    : Number.NaN
+  if (!Number.isFinite(numeric)) return '—'
+  const nearestInteger = Math.round(numeric)
+  const normalized = Math.abs(numeric - nearestInteger) < 1e-9
+    ? nearestInteger
+    : Math.trunc(numeric * 100) / 100
+  return normalized.toLocaleString(undefined, { maximumFractionDigits: 2 })
+}
+
+export function formatSimulationPercent(value: unknown): string {
+  return `${formatSimulationNumber(value)}%`
+}
+
 export function simulationLegacyAnalytics(matches: OtariaSimulationMatchSummary[]) {
   const winsByProfile: Record<string, number> = {}
   const appearancesByProfile: Record<string, number> = {}
@@ -308,7 +334,17 @@ export function simulationLegacyAnalytics(matches: OtariaSimulationMatchSummary[
   const winsByBooster: Record<string, number> = {}
   const appearancesByBooster: Record<string, number> = {}
   const campaignActionsByProfile: Record<string, Record<string, number>> = {}
+  const matchCountsByProfileComposition: Record<string, number> = {}
+  const winsByProfileComposition: Record<string, Record<string, number>> = {}
   matches.forEach((match) => {
+    const composition = (match.seats ?? [])
+      .map((seat) => seat.campaignProfile)
+      .sort()
+      .join('+')
+    if (composition) {
+      matchCountsByProfileComposition[composition] =
+        (matchCountsByProfileComposition[composition] ?? 0) + 1
+    }
     match.seats?.forEach((seat) => {
       const booster = seat.boosterId ?? 'CUSTOM'
       appearancesByProfile[seat.campaignProfile] = (appearancesByProfile[seat.campaignProfile] ?? 0) + 1
@@ -319,6 +355,10 @@ export function simulationLegacyAnalytics(matches: OtariaSimulationMatchSummary[
         winsByProfile[seat.campaignProfile] = (winsByProfile[seat.campaignProfile] ?? 0) + 1
         winsByStartingLocation[seat.startingLocation] = (winsByStartingLocation[seat.startingLocation] ?? 0) + 1
         winsByBooster[booster] = (winsByBooster[booster] ?? 0) + 1
+        if (composition) {
+          const winners = winsByProfileComposition[composition] ??= {}
+          winners[seat.campaignProfile] = (winners[seat.campaignProfile] ?? 0) + 1
+        }
       }
     })
     Object.entries(match.campaignActionsByProfile ?? {}).forEach(([profile, actions]) => {
@@ -331,6 +371,8 @@ export function simulationLegacyAnalytics(matches: OtariaSimulationMatchSummary[
   return {
     winsByProfile,
     appearancesByProfile,
+    matchCountsByProfileComposition,
+    winsByProfileComposition,
     campaignActionsByProfile,
     winsByStartingLocation,
     appearancesByStartingLocation,
@@ -437,7 +479,7 @@ function exportChart(
         context.fillStyle = '#199e70'
         context.fillRect(left, y, plotWidth * item.value / max, rowHeight * 0.5)
         context.fillStyle = '#bbc3d2'
-        context.fillText(String(item.value), left + plotWidth * item.value / max + 6, y + rowHeight * 0.38)
+        context.fillText(formatSimulationNumber(item.value), left + plotWidth * item.value / max + 6, y + rowHeight * 0.38)
       })
       context.fillStyle = '#303646'
       context.fillRect(left, bottom, plotWidth, 1)
@@ -592,6 +634,8 @@ export function OtariaSimulationResults() {
   const campaignActionsChartRef = useRef<HTMLDivElement>(null)
   const locationsChartRef = useRef<HTMLDivElement>(null)
   const boostersChartRef = useRef<HTMLDivElement>(null)
+  const decisionsChartRef = useRef<HTMLDivElement>(null)
+  const compositionsChartRef = useRef<HTMLDivElement>(null)
   const turnHistogram = useMemo(() => {
     if (matches.length === 0) return []
     const size = 10
@@ -695,6 +739,36 @@ export function OtariaSimulationResults() {
   const resourceFieldData = useMemo(() => Object.entries(batch?.summary?.resourceChangesByField ?? {})
     .map(([name, count]) => ({ name, count }))
     .sort((left, right) => right.count - left.count), [batch])
+  const decisionData = useMemo(() => Object.entries(batch?.summary?.decisionsByType ?? {})
+    .map(([name, count]) => ({ name: name.replaceAll('_', ' ').toLowerCase(), count }))
+    .sort((left, right) => right.count - left.count)
+    .slice(0, 12), [batch])
+  const compositionData = useMemo(() => {
+    const summaryCounts = batch?.summary?.matchCountsByProfileComposition
+    const matchCounts = summaryCounts && Object.keys(summaryCounts).length > 0
+      ? summaryCounts
+      : legacyAnalytics.matchCountsByProfileComposition
+    const summaryWins = batch?.summary?.winsByProfileComposition
+    const winsByComposition = summaryWins && Object.keys(summaryWins).length > 0
+      ? summaryWins
+      : legacyAnalytics.winsByProfileComposition
+    return Object.entries(matchCounts)
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, 8)
+      .map(([name, matches]) => {
+        const wins = winsByComposition[name] ?? {}
+        const resolvedWins = Object.values(wins).reduce((sum, value) => sum + value, 0)
+        return {
+          name,
+          matches,
+          AGGRESSIVE: (wins.AGGRESSIVE ?? 0) / matches * 100,
+          DEFENSIVE: (wins.DEFENSIVE ?? 0) / matches * 100,
+          EXPLORATORY: (wins.EXPLORATORY ?? 0) / matches * 100,
+          MIRARI_RUNNER: (wins.MIRARI_RUNNER ?? 0) / matches * 100,
+          NO_WIN: (matches - resolvedWins) / matches * 100,
+        }
+      })
+  }, [batch, legacyAnalytics])
   const chartColors = ['#e3bd78', '#3987e5', '#199e70', '#e66767', '#9b79d0', '#d8a657']
   return (
     <section className={`${pageStyles.panel} ${styles.simulations}`} aria-labelledby="otaria-simulations">
@@ -729,6 +803,32 @@ export function OtariaSimulationResults() {
         <div><strong>{batch.summary.deckOutStatistics.zeroReserveCount}</strong><span>{t('otaria.zeroReserveDeckOuts')}</span></div>
         <div><strong>{batch.summary.deckOutStatistics.nonZeroReserveCount}</strong><span>{t('otaria.reserveAvailableDeckOuts')}</span></div>
         <div><strong>{batch.summary.deckOutStatistics.minReserveCount ?? 'N/A'}–{batch.summary.deckOutStatistics.maxReserveCount ?? 'N/A'}</strong><span>{t('otaria.reserveDeckOutRange')}</span></div>
+      </div>}
+      {batch?.summary && <div className={styles.simulationStats}>
+        <div>
+          <strong>{batch.summary.matches === 0
+            ? 'N/A'
+            : `${Math.round(batch.summary.completedMatches / batch.summary.matches * 100)}%`}</strong>
+          <span>{t('otaria.completionRate')}</span>
+        </div>
+        <div>
+          <strong>{batch.durationSeconds && batch.durationSeconds > 0
+            ? (batch.summary.matches * 3600 / batch.durationSeconds).toFixed(1)
+            : 'N/A'}</strong>
+          <span>{t('otaria.matchesPerHour')}</span>
+        </div>
+        <div>
+          <strong>{batch.summary.victoriousMatches.turnsPerMatch.median?.toFixed(0) ?? 'N/A'}</strong>
+          <span>{t('otaria.medianWinningTurns')}</span>
+        </div>
+        <div>
+          <strong>{batch.summary.victoriousMatches.actionsPerMatch.median?.toFixed(0) ?? 'N/A'}</strong>
+          <span>{t('otaria.medianWinningActions')}</span>
+        </div>
+        <div>
+          <strong>{batch.summary.allMatches.actionsPerMatch.median?.toFixed(0) ?? 'N/A'}</strong>
+          <span>{t('otaria.medianActionsAllMatches')}</span>
+        </div>
       </div>}
       {batch && <div className={styles.batchTiming}>
         <span><strong>{t('otaria.startedAt')}</strong> {formatSimulationTime(batch.startedAt)}</span>
@@ -907,6 +1007,33 @@ export function OtariaSimulationResults() {
         </article>
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
+            <h3>{t('otaria.observedCampaignDecisions')}</h3>
+            <button type="button" onClick={() => exportChart(
+              decisionsChartRef.current, 'otaria-campaign-decisions.png',
+              t('otaria.observedCampaignDecisions'), exportContext,
+              { kind: 'bar', data: decisionData.map((item) => ({ name: item.name, value: item.count })) },
+            )}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <div
+            className={styles.chart}
+            ref={decisionsChartRef}
+            style={{ height: Math.max(220, decisionData.length * 38) }}
+          >
+            {decisionData.length > 0 ? <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={decisionData} layout="vertical" margin={{ top: 8, right: 18, bottom: 8, left: 10 }}>
+                <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
+                <XAxis type="number" allowDecimals={false} stroke="#bbc3d2" />
+                <YAxis type="category" dataKey="name" width={170} tick={{ fill: '#bbc3d2', fontSize: 11 }} stroke="#303646" />
+                <Tooltip />
+                <Bar dataKey="count" name={t('otaria.observations')} fill="#9b79d0" />
+              </BarChart>
+            </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noDecisionData')}</p>}
+          </div>
+        </article>
+        <article className={styles.chartCard}>
+          <div className={styles.chartHeading}>
             <h3>{t('otaria.deathReasons')}</h3>
             <button type="button" onClick={() => exportChart(
               deathsChartRef.current, 'otaria-deaths.png', t('otaria.deathReasons'), exportContext,
@@ -999,7 +1126,7 @@ export function OtariaSimulationResults() {
                   .map((item) => ({
                     name: item.name,
                     value: item.winRate,
-                    label: `${item.name}: ${item.winRate.toFixed(1)}% (${item.wins}/${item.appearances})`,
+                    label: `${item.name}: ${formatSimulationPercent(item.winRate)} (${item.wins}/${item.appearances})`,
                   })),
               },
             )}>
@@ -1014,10 +1141,10 @@ export function OtariaSimulationResults() {
                 margin={{ top: 8, right: 24, bottom: 8, left: 10 }}
               >
                 <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
-                <XAxis type="number" domain={[0, 100]} tickFormatter={(value) => `${value}%`} stroke="#bbc3d2" />
+                <XAxis type="number" domain={[0, 100]} tickFormatter={formatSimulationPercent} stroke="#bbc3d2" />
                 <YAxis type="category" dataKey="name" width={118} tick={{ fill: '#bbc3d2', fontSize: 12 }} stroke="#303646" />
                 <Tooltip formatter={(value, _name, item) => [
-                  `${Number(value).toFixed(1)}% (${item.payload.wins}/${item.payload.appearances})`,
+                  `${formatSimulationPercent(value)} (${item.payload.wins}/${item.payload.appearances})`,
                   t('otaria.winRate'),
                 ]} />
                 <Bar dataKey="winRate" fill="#e3bd78" />
@@ -1027,6 +1154,51 @@ export function OtariaSimulationResults() {
         </article>
         <article className={styles.chartCard}>
           <div className={styles.chartHeading}>
+            <h3>{t('otaria.winnersByProfileComposition')}</h3>
+            <button type="button" onClick={() => exportChart(
+              compositionsChartRef.current, 'otaria-profile-compositions.png',
+              t('otaria.winnersByProfileComposition'), exportContext,
+              {
+                kind: 'bar',
+                data: compositionData.flatMap((composition) =>
+                  ['AGGRESSIVE', 'DEFENSIVE', 'EXPLORATORY', 'MIRARI_RUNNER', 'NO_WIN'].map((profile) => ({
+                    name: `${composition.name} · ${profile}`,
+                    value: Number(composition[profile as keyof typeof composition]),
+                  })),
+                ),
+              },
+            )}>
+              {t('otaria.exportPng')}
+            </button>
+          </div>
+          <p className={styles.chartNote}>{t('otaria.profileCompositionExplanation')}</p>
+          <div
+            className={styles.chart}
+            ref={compositionsChartRef}
+            style={{ height: Math.max(240, compositionData.length * 46) }}
+          >
+            {compositionData.length > 0 ? <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={compositionData}
+                layout="vertical"
+                margin={{ top: 8, right: 24, bottom: 8, left: 10 }}
+              >
+                <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
+                <XAxis type="number" domain={[0, 100]} tickFormatter={formatSimulationPercent} stroke="#bbc3d2" />
+                <YAxis type="category" dataKey="name" width={220} tick={{ fill: '#bbc3d2', fontSize: 10 }} stroke="#303646" />
+                <Tooltip formatter={(value) => formatSimulationPercent(value)} />
+                <Legend />
+                <Bar dataKey="AGGRESSIVE" stackId="winners" fill="#e66767" />
+                <Bar dataKey="DEFENSIVE" stackId="winners" fill="#3987e5" />
+                <Bar dataKey="EXPLORATORY" stackId="winners" fill="#199e70" />
+                <Bar dataKey="MIRARI_RUNNER" stackId="winners" fill="#e3bd78" />
+                <Bar dataKey="NO_WIN" stackId="winners" fill="#697386" />
+              </BarChart>
+            </ResponsiveContainer> : <p className={styles.chartEmpty}>{t('otaria.noProfileCompositionData')}</p>}
+          </div>
+        </article>
+        <article className={`${styles.chartCard} ${styles.fillChartCard}`}>
+          <div className={styles.chartHeading}>
             <h3>{t('otaria.startingLocationWinRates')}</h3>
             <button type="button" onClick={() => exportChart(
               locationsChartRef.current, 'otaria-starting-locations.png',
@@ -1034,20 +1206,20 @@ export function OtariaSimulationResults() {
               { kind: 'bar', data: locationData.map((item) => ({
                 name: item.name,
                 value: item.winRate,
-                label: `${item.name}: ${item.winRate.toFixed(1)}% (${item.wins}/${item.appearances})`,
+                label: `${item.name}: ${formatSimulationPercent(item.winRate)} (${item.wins}/${item.appearances})`,
               })) },
             )}>
               {t('otaria.exportPng')}
             </button>
           </div>
-          <div className={styles.chart} ref={locationsChartRef}>
-            <ResponsiveContainer width="100%" height={Math.max(220, locationData.length * 36)}>
+          <div className={styles.fillChart} ref={locationsChartRef}>
+            <ResponsiveContainer width="100%" height="100%">
               <BarChart data={locationData} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: 8 }}>
                 <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
-                <XAxis type="number" domain={[0, 100]} tickFormatter={(value) => `${value}%`} stroke="#bbc3d2" />
+                <XAxis type="number" domain={[0, 100]} tickFormatter={formatSimulationPercent} stroke="#bbc3d2" />
                 <YAxis type="category" dataKey="name" width={130} tick={{ fill: '#bbc3d2', fontSize: 11 }} stroke="#303646" />
                 <Tooltip formatter={(value, _name, item) => [
-                  `${Number(value).toFixed(1)}% (${item.payload.wins}/${item.payload.appearances})`,
+                  `${formatSimulationPercent(value)} (${item.payload.wins}/${item.payload.appearances})`,
                   t('otaria.winRate'),
                 ]} />
                 <Bar dataKey="winRate" fill="#199e70" />
@@ -1064,7 +1236,7 @@ export function OtariaSimulationResults() {
               { kind: 'bar', data: boosterData.map((item) => ({
                 name: item.name,
                 value: item.winRate,
-                label: `${item.name}: ${item.winRate.toFixed(1)}% (${item.wins}/${item.appearances})`,
+                label: `${item.name}: ${formatSimulationPercent(item.winRate)} (${item.wins}/${item.appearances})`,
               })) },
             )}>
               {t('otaria.exportPng')}
@@ -1075,10 +1247,10 @@ export function OtariaSimulationResults() {
             {boosterData.length > 0 ? <ResponsiveContainer width="100%" height="100%">
               <BarChart data={boosterData} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: 10 }}>
                 <CartesianGrid stroke="#303646" strokeDasharray="3 3" />
-                <XAxis type="number" domain={[0, 100]} tickFormatter={(value) => `${value}%`} stroke="#bbc3d2" />
+                <XAxis type="number" domain={[0, 100]} tickFormatter={formatSimulationPercent} stroke="#bbc3d2" />
                 <YAxis type="category" dataKey="name" width={150} tick={{ fill: '#bbc3d2', fontSize: 11 }} stroke="#303646" />
                 <Tooltip formatter={(value, _name, item) => [
-                  `${Number(value).toFixed(1)}% (${item.payload.wins}/${item.payload.appearances})`,
+                  `${formatSimulationPercent(value)} (${item.payload.wins}/${item.payload.appearances})`,
                   t('otaria.winRate'),
                 ]} />
                 <Bar dataKey="winRate" fill="#3987e5" />

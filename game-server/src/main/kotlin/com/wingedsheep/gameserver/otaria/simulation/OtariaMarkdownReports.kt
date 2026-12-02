@@ -222,10 +222,13 @@ internal object OtariaMarkdownReports {
         appendLine()
         appendLine("## Match counts by profile composition")
         appendLine()
-        appendLine("| Composition | Matches |")
-        appendLine("|-------------|--------:|")
+        appendLine("| Composition | Matches | Winning profiles |")
+        appendLine("|-------------|--------:|------------------|")
         summary.matchCountsByProfileComposition.forEach { (composition, matches) ->
-            appendLine("| ${text(composition)} | $matches |")
+            val winners = summary.winsByProfileComposition[composition].orEmpty()
+                .entries.joinToString(", ") { "${it.key}: ${it.value}" }
+                .ifEmpty { "None" }
+            appendLine("| ${text(composition)} | $matches | $winners |")
         }
         appendLine()
         appendLine("## Primary campaign actions by profile")
